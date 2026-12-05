@@ -1,0 +1,62 @@
+# Zigbee Network Manager for Zigbee2MQTT
+
+See and manage your Zigbee2MQTT network from Home Assistant: devices by room and floor, the bindings each device really holds, groups, and what each device supports. All in one place, next to the rest of your home.
+
+> **Preview.** This is an early release. It's built from [ZHA Bindings Manager](https://github.com/hsolgaard/zha-bindings-manager), which does the same for ZHA networks. Tell me what works and what doesn't in [Issues](https://github.com/hsolgaard/zigbee-network-manager/issues).
+
+## What it does
+
+- **Map and floor plan** of your Zigbee devices and the bindings between them.
+- **Live bindings.** It reads each device's own binding table, so you see what's really on the device, not what was set up once.
+- **Bind and unbind** by dragging one device onto another, or with the guided setup for a remote and the lights it controls. Every change is checked on the device afterwards.
+- **Groups**: create them, add and remove members, and bind remotes to them.
+- **Health checks**: bindings to devices that no longer exist, duplicates, and other problems, explained in plain words.
+- **Name a new device and choose its room** in one step. The name changes in Zigbee2MQTT and Home Assistant together, and its entities are renamed to match.
+- **Check what a device supports** and share it anonymously with the [Zigbee Capabilities Database](https://zigbee.solgaard.uk), so the next person knows what a model really does before buying it.
+
+Changes go through Zigbee2MQTT's own requests, so Zigbee2MQTT's frontend shows the same bindings and groups.
+
+## What you need
+
+- Zigbee2MQTT, connected to Home Assistant through Home Assistant's MQTT integration.
+- An administrator account in Home Assistant (the card talks to Zigbee2MQTT over Home Assistant's MQTT connection, which only administrators can use).
+
+Nothing else to install: no add-on, no extension in Zigbee2MQTT.
+
+## Install
+
+### HACS (custom repository)
+
+1. HACS → ⋮ → **Custom repositories**. Add `https://github.com/hsolgaard/zigbee-network-manager`, type **Dashboard**.
+2. Search for **Zigbee Network Manager** and download it.
+3. Reload your browser.
+
+### By hand
+
+1. Copy `zigbee-network-manager.js` into your Home Assistant `config/www/` folder.
+2. Settings → Dashboards → ⋮ → **Resources** → Add resource: `/local/zigbee-network-manager.js`, type **JavaScript module**.
+
+## Add the card
+
+Add a manual card to a dashboard (a full-width panel view works best):
+
+```yaml
+type: custom:zigbee-network-manager-card
+```
+
+If your Zigbee2MQTT base topic isn't `zigbee2mqtt`, add it:
+
+```yaml
+type: custom:zigbee-network-manager-card
+base_topic: my-zigbee
+```
+
+## Source
+
+The card is built from the [ZHA Bindings Manager source](https://github.com/hsolgaard/zha-bindings-manager), which holds both products. This repository holds the released builds.
+
+## Licence
+
+Zigbee Network Manager is released under the [GNU Affero General Public License v3.0](LICENSE). You can use, study, change and share it. If you share a changed version, or run one for others, you must publish your source under the same licence and keep the credits intact.
+
+Copyright © 2026 hsolgaard.
