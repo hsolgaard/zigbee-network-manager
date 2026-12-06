@@ -2,7 +2,9 @@
 
 See and manage your Zigbee2MQTT network from Home Assistant: devices by room and floor, the bindings each device really holds, groups, and what each device supports. All in one place, next to the rest of your home.
 
-> **Preview.** This is an early release. It's built from [ZHA Bindings Manager](https://github.com/hsolgaard/zha-bindings-manager), which does the same for ZHA networks. Tell me what works and what doesn't in [Issues](https://github.com/hsolgaard/zigbee-network-manager/issues).
+> 📖 **[Guide](https://lab.solgaard.uk/zigbee-network-manager/)**
+
+> **Beta.** This is an early release. It's built from [ZHA Bindings Manager](https://github.com/hsolgaard/zha-bindings-manager), which does the same for ZHA networks. Tell me what works and what doesn't in [Issues](https://github.com/hsolgaard/zigbee-network-manager/issues).
 
 ## What it does
 
@@ -15,6 +17,10 @@ See and manage your Zigbee2MQTT network from Home Assistant: devices by room and
 - **Check what a device supports** and share it anonymously with the [Zigbee Capabilities Database](https://zigbee.solgaard.uk), so the next person knows what a model really does before buying it.
 
 Changes go through Zigbee2MQTT's own requests, so Zigbee2MQTT's frontend shows the same bindings and groups.
+
+### With the integration
+
+The [Zigbee Network Manager integration](https://github.com/hsolgaard/zigbee-network-manager-integration) includes this card and adds what has to run in Home Assistant itself: a sidebar page, your data kept in Home Assistant (the same on every browser and phone, and in its backups), warnings when a binding is lost with a button to put it back, device settings backups, and Replace a device. If you install the integration, you don't need this card as well.
 
 ## What you need
 

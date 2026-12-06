@@ -5,7 +5,11 @@
  * Talks to Zigbee2MQTT through Home Assistant's MQTT integration.
  * Dashboard YAML: `type: custom:zigbee-network-manager-card`
  *
- * Version: 1.14.0
+ * Version: 1.16.0b1
+ *
+ * Copyright (C) 2026 Hans Solgaard
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * Source: https://github.com/hsolgaard/zha-bindings-manager
  */
 (() => {
   var __defProp = Object.defineProperty;
@@ -68,10 +72,37 @@
   // src/constants.js
   var ZTK_DOMAIN = "zha_toolkit";
   var ZIGBEE_SYSTEM = true ? "zigbee2mqtt" : "zha";
-  var IS_ZHA = ZIGBEE_SYSTEM === "zha";
-  var PRODUCT = IS_ZHA ? { name: "ZHA Bindings Manager", subtitle: "", system: "ZHA", tag: "zha-binding-map-card", defaultCardId: null } : { name: "Zigbee Network Manager", subtitle: "for Zigbee2MQTT", system: "Zigbee2MQTT", tag: "zigbee-network-manager-card", defaultCardId: "znm" };
-  var CARD_VERSION = "1.14.0";
-  var GUIDE_URL = "https://lab.solgaard.uk/zha-bindings-manager/";
+  var IS_SCANNER = ZIGBEE_SYSTEM === "auto";
+  var IS_ZHA = ZIGBEE_SYSTEM === "zha" || IS_SCANNER;
+  var SYSTEM_NAME = { zha: "ZHA", zigbee2mqtt: "Zigbee2MQTT" };
+  var PRODUCT = IS_SCANNER ? { name: "Zigbee Capabilities Scanner", subtitle: "", system: "ZHA", tag: "zigbee-capabilities-scanner-card", defaultCardId: "zcs", integration: "zha_bindings_manager", panelTag: null } : IS_ZHA ? { name: "ZHA Bindings Manager", subtitle: "", system: "ZHA", tag: "zha-binding-map-card", defaultCardId: null, integration: "zha_bindings_manager", panelTag: "zha-bindings-manager-panel" } : { name: "Zigbee Network Manager", subtitle: "for Zigbee2MQTT", system: "Zigbee2MQTT", tag: "zigbee-network-manager-card", defaultCardId: "znm", integration: "zigbee_network_manager", panelTag: "zigbee-network-manager-panel" };
+  function useSystem(system) {
+    if (!IS_SCANNER) return;
+    IS_ZHA = system === "zha";
+    PRODUCT.system = SYSTEM_NAME[system] || system;
+  }
+  function systemsPresent(hass) {
+    const comps = hass && hass.config && hass.config.components || [];
+    const devices = Object.values(hass && hass.devices || {});
+    return {
+      zha: comps.includes("zha"),
+      zigbee2mqtt: devices.some((d) => (d.identifiers || []).some(([domain, id]) => domain === "mqtt" && String(id).startsWith("zigbee2mqtt_bridge_")))
+    };
+  }
+  function pickSystem(hass, config = {}) {
+    if (config.system === "zha" || config.system === "zigbee2mqtt") return config.system;
+    const has = systemsPresent(hass);
+    if (has.zha) return "zha";
+    if (has.zigbee2mqtt) return "zigbee2mqtt";
+    return null;
+  }
+  function bothSystems(hass) {
+    const has = systemsPresent(hass);
+    return has.zha && has.zigbee2mqtt;
+  }
+  var CARD_VERSION = "1.16.0b1";
+  var BUILD_TAG = true ? "" : "";
+  var GUIDE_URL = ZIGBEE_SYSTEM === "zigbee2mqtt" ? "https://lab.solgaard.uk/zigbee-network-manager/" : "https://lab.solgaard.uk/zha-bindings-manager/";
   var CHANGELOG_URL = "https://github.com/hsolgaard/zha-bindings-manager/blob/main/CHANGELOG.md";
   var DEFAULT_BINDABLE_OUT_CLUSTERS = [5, 6, 8, 258, 768];
   var MEMBERSHIP_EDGE_COLOR = "#8e24aa";
@@ -744,6 +775,7 @@
     constructor(hass) {
       this.hass = hass;
       this.system = _ZhaApi.system;
+      this.domain = "zha_bindings_manager";
       this.watchEnabled = false;
     }
     /** Does a Home Assistant device-registry entry belong to this Zigbee
@@ -754,22 +786,22 @@
     }
     /** 1.10.0: short-address history and missed presses. */
     async evidenceGet() {
-      return this.hass.callWS({ type: "zha_bindings_manager/evidence_get" });
+      return this.hass.callWS({ type: `${this.domain}/evidence_get` });
     }
     // --- Replace a device (integration 1.9.0) -----------------------------------
     async replacePlan(oldIeee, newIeee, { oldClusters, newClusters, endpointMap } = {}) {
       const clean = (list2) => (list2 || []).map((c) => ({ endpoint_id: Number(c.endpoint_id), id: Number(c.id), type: c.type }));
-      const msg = { type: "zha_bindings_manager/replace_plan", old_ieee: oldIeee, new_ieee: newIeee };
+      const msg = { type: `${this.domain}/replace_plan`, old_ieee: oldIeee, new_ieee: newIeee };
       if (oldClusters && oldClusters.length) msg.old_clusters = clean(oldClusters);
       if (newClusters && newClusters.length) msg.new_clusters = clean(newClusters);
       if (endpointMap && Object.keys(endpointMap).length) msg.endpoint_map = endpointMap;
       return this.hass.callWS(msg);
     }
     async replaceRun(planId, items) {
-      return this.hass.callWS({ type: "zha_bindings_manager/replace_run", plan_id: planId, items });
+      return this.hass.callWS({ type: `${this.domain}/replace_run`, plan_id: planId, items });
     }
     async replaceCleanup(planId, unbindOld) {
-      return this.hass.callWS({ type: "zha_bindings_manager/replace_cleanup", plan_id: planId, unbind_old: !!unbindOld });
+      return this.hass.callWS({ type: `${this.domain}/replace_cleanup`, plan_id: planId, unbind_old: !!unbindOld });
     }
     /** Removes a device from ZHA (ZHA's own zha.remove action). */
     async removeZhaDevice(ieee) {
@@ -777,61 +809,61 @@
     }
     // --- Device configuration backups and update servers (integration 1.12.0) --
     async settingsGet(ieee) {
-      return this.hass.callWS({ type: "zha_bindings_manager/settings_get", ieee });
+      return this.hass.callWS({ type: `${this.domain}/settings_get`, ieee });
     }
     async settingsBackup(ieee) {
-      return this.hass.callWS({ type: "zha_bindings_manager/settings_backup", ieee });
+      return this.hass.callWS({ type: `${this.domain}/settings_backup`, ieee });
     }
     /** Compares a backup of `sourceIeee` with what `targetIeee` has now.
      *  snapshotId: a backup's id or "after_reset"; before: newest backup
      *  taken before this time (a re-paired device's removal). */
     async settingsPlan(sourceIeee, targetIeee, { snapshotId, before, endpointMap } = {}) {
-      const msg = { type: "zha_bindings_manager/settings_plan", source_ieee: sourceIeee, target_ieee: targetIeee };
+      const msg = { type: `${this.domain}/settings_plan`, source_ieee: sourceIeee, target_ieee: targetIeee };
       if (snapshotId) msg.snapshot_id = snapshotId;
       if (before) msg.before = before;
       if (endpointMap && Object.keys(endpointMap).length) msg.endpoint_map = endpointMap;
       return this.hass.callWS(msg);
     }
     async settingsApply(targetIeee, items) {
-      return this.hass.callWS({ type: "zha_bindings_manager/settings_apply", target_ieee: targetIeee, items });
+      return this.hass.callWS({ type: `${this.domain}/settings_apply`, target_ieee: targetIeee, items });
     }
     async settingsImport(ieee, snapshot) {
-      return this.hass.callWS({ type: "zha_bindings_manager/settings_import", ieee, snapshot });
+      return this.hass.callWS({ type: `${this.domain}/settings_import`, ieee, snapshot });
     }
     async otaClaimants() {
-      return this.hass.callWS({ type: "zha_bindings_manager/ota_claimants" });
+      return this.hass.callWS({ type: `${this.domain}/ota_claimants` });
     }
     async otaServer(ieee) {
-      return this.hass.callWS({ type: "zha_bindings_manager/ota_server", ieee });
+      return this.hass.callWS({ type: `${this.domain}/ota_server`, ieee });
     }
     async watchRepairedDismiss(ieee) {
-      return this.hass.callWS({ type: "zha_bindings_manager/watch_repaired_dismiss", ieee });
+      return this.hass.callWS({ type: `${this.domain}/watch_repaired_dismiss`, ieee });
     }
     // --- Lost bindings (integration 1.8.0) -------------------------------------
     async watchGet() {
-      return this.hass.callWS({ type: "zha_bindings_manager/watch_get" });
+      return this.hass.callWS({ type: `${this.domain}/watch_get` });
     }
     /** Puts lost bindings back: one device, or every device when ieee is omitted. */
     async watchPutBack(ieee) {
-      const msg = { type: "zha_bindings_manager/watch_put_back" };
+      const msg = { type: `${this.domain}/watch_put_back` };
       if (ieee) msg.ieee = ieee;
       return this.hass.callWS(msg);
     }
     /** Stops expecting bindings (all of a device's, or just these keys). */
     async watchForget(ieee, keys) {
-      const msg = { type: "zha_bindings_manager/watch_forget", ieee };
+      const msg = { type: `${this.domain}/watch_forget`, ieee };
       if (keys && keys.length) msg.keys = keys;
       return this.hass.callWS(msg);
     }
     async watchPolicy(ieee, policy) {
-      return this.hass.callWS({ type: "zha_bindings_manager/watch_policy", ieee, policy });
+      return this.hass.callWS({ type: `${this.domain}/watch_policy`, ieee, policy });
     }
     /** Switch the lights from Home Assistant when a press doesn't reach them. */
     async watchFallback(ieee, enabled) {
-      return this.hass.callWS({ type: "zha_bindings_manager/watch_fallback", ieee, enabled: !!enabled });
+      return this.hass.callWS({ type: `${this.domain}/watch_fallback`, ieee, enabled: !!enabled });
     }
     async watchCheckAll() {
-      return this.hass.callWS({ type: "zha_bindings_manager/watch_check_all" });
+      return this.hass.callWS({ type: `${this.domain}/watch_check_all` });
     }
     /** Tells the watch which bindings were removed on purpose. Patterns:
      *  {sourceIeee, sourceEndpoint?, clusterIds?, isGroup?, groupId?,
@@ -842,7 +874,7 @@
       const clean = {};
       for (const [k, v] of Object.entries(pattern)) if (v != null) clean[k] = v;
       try {
-        await this.hass.callWS({ type: "zha_bindings_manager/watch_removed", bindings: [clean] });
+        await this.hass.callWS({ type: `${this.domain}/watch_removed`, bindings: [clean] });
       } catch (e) {
       }
     }
@@ -860,20 +892,20 @@
     /** Experimental (integration only): read one router's routing and
      *  neighbour tables; returns the stored entry. */
     async meshRead(ieee) {
-      return this.hass.callWS({ type: "zha_bindings_manager/mesh_read", ieee });
+      return this.hass.callWS({ type: `${this.domain}/mesh_read`, ieee });
     }
     /** Binding tables the integration read itself (1.5.0):
      *  {scans: {ieee: {at, bindings, partial}}}. */
     async deviceScans() {
-      return this.hass.callWS({ type: "zha_bindings_manager/device_scans" });
+      return this.hass.callWS({ type: `${this.domain}/device_scans` });
     }
     /** Experimental: every stored entry, {devices: {ieee: entry}}. */
     async meshGet() {
-      return this.hass.callWS({ type: "zha_bindings_manager/mesh_get" });
+      return this.hass.callWS({ type: `${this.domain}/mesh_get` });
     }
     /** Experimental (1.7.0): messages per device to Home Assistant. */
     async activityGet() {
-      return this.hass.callWS({ type: "zha_bindings_manager/activity_get" });
+      return this.hass.callWS({ type: `${this.domain}/activity_get` });
     }
     async fetchClusters(ieee) {
       return this.hass.callWS({ type: "zha/devices/clusters", ieee });
@@ -1105,7 +1137,7 @@
      *  removed) and works for a light's own binding to a group too. Throws
      *  with the device's own answer unless it removed it (SUCCESS). */
     async unbindDirect(sourceIeee, endpoint, clusterId, { groupId = null, targetIeee = null, targetEndpoint = null } = {}) {
-      const msg = { type: "zha_bindings_manager/unbind", source_ieee: sourceIeee, endpoint: Number(endpoint), cluster: Number(clusterId) };
+      const msg = { type: `${this.domain}/unbind`, source_ieee: sourceIeee, endpoint: Number(endpoint), cluster: Number(clusterId) };
       if (groupId != null) msg.group_id = Number(groupId);
       else {
         msg.target_ieee = targetIeee;
@@ -1545,12 +1577,13 @@
   var ZDO_UNBIND_REQUEST = 34;
   var ADDR_MODE_GROUP = 1;
   var ADDR_MODE_IEEE = 3;
-  var ZDO_STATUS = { 0: "SUCCESS", 130: "INVALID_EP", 132: "NOT_SUPPORTED", 136: "NO_ENTRY", 140: "TABLE_FULL", 141: "NOT_AUTHORIZED" };
+  var ZDO_STATUS = { 0: "SUCCESS", 128: "INV_REQUESTTYPE", 130: "INVALID_EP", 132: "NOT_SUPPORTED", 133: "TIMEOUT", 136: "NO_ENTRY", 138: "INSUFFICIENT_SPACE", 139: "NOT_PERMITTED", 140: "TABLE_FULL", 141: "NOT_AUTHORIZED" };
   var NotAvailableError = class extends Error {
   };
   var notAvailable = (what) => async () => {
     throw new NotAvailableError(`${what} isn't available with Zigbee2MQTT.`);
   };
+  var GLOBAL_ATTRS = { 65533: "cluster_revision", 65534: "reporting_status" };
   var hex = (n, w = 4) => `0x${Number(n).toString(16).padStart(w, "0")}`;
   var ACCESS = (bits) => [bits & 1 ? "READ" : null, bits & 2 ? "WRITE" : null, bits & 4 ? "REPORT" : null].filter(Boolean).join("|");
   function zclFrameOf(reply) {
@@ -1608,23 +1641,61 @@
       groupId
     };
   }
+  var NEIGHBOUR_TYPE = { 0: "Coordinator", 1: "Router", 2: "EndDevice" };
+  var NEIGHBOUR_REL = { 0: "Parent", 1: "Child", 2: "Sibling", 3: "NoneOfTheAbove", 4: "PreviousChild" };
+  var ROUTE_STATUS = { ACTIVE: "Active", DISCOVERY_UNDERWAY: "Discovery_Underway", DISCOVERY_FAILED: "Discovery_Failed", INACTIVE: "Inactive", VALIDATION_UNDERWAY: "Validation_Underway" };
+  function meshFromNetworkMap(map, at = (/* @__PURE__ */ new Date()).toISOString()) {
+    const out = {};
+    const nodes = map && map.nodes || [];
+    nodes.forEach((n) => {
+      if (n.type === "EndDevice") return;
+      const failed = Array.isArray(n.failed) ? n.failed : [];
+      out[z2mToIeee(n.ieeeAddr)] = {
+        at,
+        ok: !failed.includes("lqi"),
+        error: failed.length ? `Zigbee2MQTT couldn't read its ${failed.map((f) => f === "lqi" ? "neighbour table" : "routing table").join(" and ")}.` : null,
+        routes: [],
+        neighbours: []
+      };
+    });
+    const seenRoutes = /* @__PURE__ */ new Set();
+    (map && map.links || []).forEach((l) => {
+      const target = z2mToIeee(l.target && l.target.ieeeAddr || l.targetIeeeAddr);
+      const entry = out[target];
+      if (!entry) return;
+      const src = l.source || {};
+      entry.neighbours.push({
+        ieee: z2mToIeee(src.ieeeAddr || l.sourceIeeeAddr),
+        nwk: src.networkAddress ?? l.sourceNwkAddr ?? null,
+        type: NEIGHBOUR_TYPE[l.deviceType] || "Unknown",
+        rel: NEIGHBOUR_REL[l.relationship] || "Unknown",
+        lqi: typeof l.lqi === "number" ? l.lqi : l.linkquality
+      });
+      (l.routes || []).forEach((r) => {
+        const key = `${target}|${r.destinationAddress}`;
+        if (seenRoutes.has(key)) return;
+        seenRoutes.add(key);
+        entry.routes.push({
+          dst: r.destinationAddress,
+          next: r.nextHopAddress ?? src.networkAddress,
+          status: ROUTE_STATUS[r.status] || r.status,
+          many_to_one: !!r.manyToOne
+        });
+      });
+    });
+    return out;
+  }
   var _Z2mApi = class _Z2mApi {
     constructor(hass, { baseTopic = "zigbee2mqtt" } = {}) {
       // ZHA-only paths (zha-toolkit's Advanced tab, ZHA's "bind everything").
       __publicField(this, "callToolkit", notAvailable("The Advanced tab (zha-toolkit)"));
       __publicField(this, "nativeBindDevices", notAvailable("Binding every matching cluster at once"));
       __publicField(this, "nativeUnbindDevices", notAvailable("Removing every binding at once"));
-      __publicField(this, "removeZhaDevice", notAvailable("Removing a device from here"));
-      __publicField(this, "reportLeftGroup", async () => {
-      });
-      // Background features from the companion integration (stage 3). The card
-      // only asks for these when the integration says they're on, which it
-      // never does here; these keep anything that asks anyway harmless.
-      __publicField(this, "settingsGet", async () => ({ snapshots: [], after_reset: null }));
-      __publicField(this, "deviceScans", async () => ({ scans: {} }));
+      // Zigbee2MQTT handles firmware updates itself.
       __publicField(this, "otaClaimants", async () => ({ claimants: [] }));
       this.hass = hass;
       this.system = _Z2mApi.system;
+      this.domain = "zigbee_network_manager";
       this.watchEnabled = false;
       this.directUnbind = true;
       this._deviceObjs = /* @__PURE__ */ new Map();
@@ -1835,7 +1906,7 @@
           if (res && Array.isArray(res.failed) && res.failed.length) throw new Error(`Zigbee2MQTT reported ${unbind ? "unbind" : "bind"} failed for ${res.failed.join(", ")}`);
         } catch (err) {
           const msg = String(err.message || err);
-          if (/does not exist|Nothing to (un)?bind|does not have endpoint/i.test(msg)) {
+          if (/does not exist|Nothing to (un)?bind|does not have endpoint/i.test(msg) || unbind && /failed to unbind|unbind failed/i.test(msg)) {
             try {
               await this._zdoBind(unbind, sourceIeee, endpoint, id, { groupId: target.groupId, targetIeee: target.ieee, targetEndpoint: opts.dstEndpoint != null ? opts.dstEndpoint : 1 });
               continue;
@@ -1848,6 +1919,16 @@
         }
       }
       if (errors.length) throw new Error(errors.join("; "));
+      if (unbind)
+        await this._reportRemoved({
+          sourceIeee,
+          sourceEndpoint: endpoint,
+          clusterIds: ids2,
+          isGroup: target.groupId != null,
+          groupId: target.groupId != null ? Number(target.groupId) : null,
+          targetIeee: target.groupId != null ? null : target.ieee,
+          targetEndpoint: target.groupId != null ? null : opts.dstEndpoint != null ? Number(opts.dstEndpoint) : null
+        });
       return { success: true };
     }
     async bindIeee(sourceIeee, targetIeee, clusterIds, opts = {}) {
@@ -1865,7 +1946,18 @@
     /** Same contract as the ZHA integration's direct unbind: works for a
      *  binding to a device or group Zigbee2MQTT no longer knows. */
     async unbindDirect(sourceIeee, endpoint, clusterId, target = {}) {
-      return this._zdoBind(true, sourceIeee, endpoint, clusterId, target);
+      const res = await this._zdoBind(true, sourceIeee, endpoint, clusterId, target);
+      const isGroup = target.groupId != null;
+      await this._reportRemoved({
+        sourceIeee,
+        sourceEndpoint: Number(endpoint),
+        clusterIds: [Number(clusterId)],
+        isGroup,
+        groupId: isGroup ? Number(target.groupId) : null,
+        targetIeee: isGroup ? null : target.targetIeee,
+        targetEndpoint: isGroup ? null : target.targetEndpoint
+      });
+      return res;
     }
     /** Every binding on one endpoint and cluster, whatever its target. */
     async removeBindingsOnCluster(sourceIeee, endpoint, clusterId) {
@@ -1874,6 +1966,7 @@
       for (const b of matches) {
         await this._zdoBind(true, sourceIeee, endpoint, clusterId, b.isGroup ? { groupId: b.groupId } : { targetIeee: b.targetIeee, targetEndpoint: b.targetEndpoint });
       }
+      await this._reportRemoved({ sourceIeee, sourceEndpoint: Number(endpoint), clusterIds: [Number(clusterId)] });
       return { success: true, removed: matches.length };
     }
     async createGroup(name, members = []) {
@@ -1936,23 +2029,40 @@
       }
       return ids2;
     }
-    /** ZCL Discover Attributes Extended: [{id, access}]. Asks for 16 at a
-     *  time: a larger answer may not fit in one Zigbee frame, and some
-     *  devices refuse rather than send fewer. */
+    /** ZCL attribute discovery: [{id, access}] (access only from the
+     *  extended request). Some versions of zigbee-herdsman don't know the
+     *  extended request's answer and wait for a Default Response instead,
+     *  which never comes; once that's seen, the plain request (which they
+     *  do know) is used for the rest of the session. 16 at a time, so an
+     *  answer fits in one Zigbee frame. */
     async _discoverAttributes(ieee, ep, clusterId) {
+      if (this._extDiscovery !== false) {
+        try {
+          const res = await this._discoverAttributesWith(ieee, ep, clusterId, true);
+          this._extDiscovery = true;
+          if (res) return res;
+        } catch (err) {
+          if (!/timed out/i.test(String(err.message || err)) || this._extDiscovery === true) throw err;
+          this._extDiscovery = false;
+        }
+      }
+      return this._discoverAttributesWith(ieee, ep, clusterId, false);
+    }
+    async _discoverAttributesWith(ieee, ep, clusterId, extended) {
       const out = [];
       let start = 0;
+      const size = extended ? 4 : 3;
       for (let page = 0; page < 32; page++) {
-        const f = await this._zcl(ieee, ep, clusterId, "discoverExt", { startAttrId: start, maxAttrIds: 16 });
+        const f = await this._zcl(ieee, ep, clusterId, extended ? "discoverExt" : "discover", { startAttrId: start, maxAttrIds: 16 }, extended ? 5e3 : 1e4);
         if (!f || f.command === 11) {
           if (!out.length) console.info(`Zigbee Network Manager: attribute discovery on ${hex(clusterId)} declined`, f);
           return out.length ? out : null;
         }
         const [complete, ...rest] = f.payload;
         let last = -1;
-        for (let i = 0; i + 4 <= rest.length; i += 4) {
+        for (let i = 0; i + size <= rest.length; i += size) {
           const id = rest[i] | rest[i + 1] << 8;
-          out.push({ id, access: rest[i + 3] });
+          out.push(extended ? { id, access: rest[i + 3] } : { id });
           last = id;
         }
         if (complete === 1 || last < 0) break;
@@ -1987,7 +2097,7 @@
       const eps = opts.endpoint != null ? [Number(opts.endpoint)] : Object.keys(e.endpoints || {}).map(Number).filter((n) => n !== 242);
       const endpoints = [];
       if (!this._mfrCodes.has(ieee)) {
-        const node = await this.nodeDescriptor(ieee).catch(() => null);
+        const node = await this.nodeDescriptor(ieee).catch(() => null) || await this.nodeDescriptor(ieee).catch(() => null);
         if (node && node.manufacturerCode) {
           this._mfrCodes.set(ieee, node.manufacturerCode);
           const obj = this._deviceObjs.get(ieee);
@@ -1995,25 +2105,26 @@
         }
       }
       const own = await this.fetchClusters(ieee).catch(() => []);
-      const ownName = (cid) => {
-        const c = own.find((x) => x.id === cid && !/^0x/.test(x.name));
-        return c ? c.name : this._nameOf(cid);
+      const ownName = (cid2) => {
+        const c = own.find((x) => x.id === cid2 && !/^0x/.test(x.name));
+        return c ? c.name : this._nameOf(cid2);
       };
       for (const ep of eps) {
         const desc = await this.simpleDescriptor(ieee, ep);
         if (!desc) throw new Error(`endpoint ${ep} didn't answer`);
         const epOut = { id: ep, profile: hex(desc.profileId), device_type: hex(desc.deviceId), in_clusters: {}, out_clusters: {} };
-        for (const cid of desc.inClusterList || []) {
-          const names = ZCL_NAMES[cid] || [null, {}, {}, {}];
-          const key = hex(cid);
-          const entry = { cluster_id: cid, title: names[0] || ownName(cid), name: names[0] || ownName(cid), attributes: {}, commands_received: {}, commands_generated: {} };
-          const received = await this._discoverCommands(ieee, ep, cid, false).catch(() => null);
-          (received || []).forEach((id) => entry.commands_received[hex(id, 2)] = { command_id: id, command_name: names[2][id] || hex(id, 2) });
-          const generated = await this._discoverCommands(ieee, ep, cid, true).catch(() => null);
-          (generated || []).forEach((id) => entry.commands_generated[hex(id, 2)] = { command_id: id, command_name: names[3][id] || hex(id, 2) });
-          const attrs = await this._discoverAttributes(ieee, ep, cid).catch(() => null);
-          (attrs || []).forEach((a) => entry.attributes[hex(a.id)] = { attribute_id: a.id, attribute_name: names[1][a.id] || hex(a.id), access: ACCESS(a.access) });
-          if (cid === 0) {
+        for (const cid2 of desc.inClusterList || []) {
+          const names = ZCL_NAMES[cid2] || [null, {}, {}, {}];
+          const attrName = (id) => names[1][id] || GLOBAL_ATTRS[id] || hex(id);
+          const key = hex(cid2);
+          const entry = { cluster_id: cid2, title: names[0] || ownName(cid2), name: names[0] || ownName(cid2), attributes: {}, commands_received: {}, commands_generated: {} };
+          const attrs = await this._discoverAttributes(ieee, ep, cid2).catch(() => null);
+          (attrs || []).forEach((a) => {
+            const row = { attribute_id: a.id, attribute_name: attrName(a.id) };
+            if (a.access != null) row.access = ACCESS(a.access);
+            entry.attributes[hex(a.id)] = row;
+          });
+          if (cid2 === 0) {
             const values = await this._readBasic(ieee, ep, [3, 6, 16384]).catch(() => ({}));
             Object.entries(values).forEach(([id, v]) => {
               const k = hex(Number(id));
@@ -2022,13 +2133,21 @@
           }
           epOut.in_clusters[key] = entry;
         }
-        for (const cid of desc.outClusterList || []) {
-          const names = ZCL_NAMES[cid] || [null];
-          epOut.out_clusters[hex(cid)] = { cluster_id: cid, title: names[0] || ownName(cid), name: names[0] || ownName(cid) };
+        for (const cid2 of desc.outClusterList || []) {
+          const names = ZCL_NAMES[cid2] || [null];
+          epOut.out_clusters[hex(cid2)] = { cluster_id: cid2, title: names[0] || ownName(cid2), name: names[0] || ownName(cid2) };
         }
         endpoints.push(epOut);
       }
-      return { ieee, nwk: hex(e.network_address), model: e.model_id || "", manufacturer: e.manufacturer || "", endpoints };
+      return {
+        ieee,
+        nwk: hex(e.network_address),
+        model: e.model_id || "",
+        manufacturer: e.manufacturer || "",
+        manufacturer_code: this._mfrCodes.get(ieee) ?? null,
+        commands_checked: false,
+        endpoints
+      };
     }
     async simpleDescriptor(ieee, endpoint) {
       const nwk = this._nwkOf(ieee);
@@ -2079,14 +2198,86 @@
       }
       return { bindings, partial, retrievedCount: bindings.length, totalCount: total };
     }
+    // Network tab (beta). Zigbee2MQTT maps the whole network in one request
+    // (bridge/request/networkmap, the map its own Network page draws): every
+    // router's neighbour table and, with routes, its routing table. That map
+    // is turned into the per-router entries the Network tab already uses.
+    // One map serves every router read within two minutes, and the last one
+    // is kept in this browser so the tab opens with it.
+    _meshKey() {
+      return `zigbee-network-manager:mesh:${this.mqtt.base}`;
+    }
+    async meshGet() {
+      if (this._meshEntries) return { devices: this._meshEntries };
+      try {
+        const saved = JSON.parse(window.localStorage.getItem(this._meshKey()) || "null");
+        if (saved && saved.devices) {
+          this._meshEntries = saved.devices;
+          this._meshAt = Date.parse(saved.at) || 0;
+        }
+      } catch (e) {
+      }
+      return { devices: this._meshEntries || {} };
+    }
+    async _networkMap() {
+      if (this._meshPending) return this._meshPending;
+      if (this._meshEntries && this._meshAt && Date.now() - this._meshAt < 12e4 && this._meshFresh) return this._meshEntries;
+      this._meshPending = (async () => {
+        const res = await this.mqtt.request("networkmap", { type: "raw", routes: true }, 20 * 6e4);
+        const at = (/* @__PURE__ */ new Date()).toISOString();
+        this._meshEntries = meshFromNetworkMap(res && res.value, at);
+        this._meshAt = Date.now();
+        this._meshFresh = true;
+        try {
+          window.localStorage.setItem(this._meshKey(), JSON.stringify({ at, devices: this._meshEntries }));
+        } catch (e) {
+        }
+        return this._meshEntries;
+      })().finally(() => {
+        this._meshPending = null;
+      });
+      return this._meshPending;
+    }
+    async meshRead(ieee) {
+      const entries = await this._networkMap();
+      return entries[ieee] || { at: (/* @__PURE__ */ new Date()).toISOString(), ok: false, error: "Zigbee2MQTT's network map doesn't include it.", routes: [], neighbours: [] };
+    }
     /** Renames the device in Zigbee2MQTT, and its Home Assistant entities
      *  with it (homeassistant_rename), so entity IDs follow the new name. */
     async renameDevice(ieee, name) {
       return this.mqtt.request("device/rename", { from: ieeeToZ2m(ieee), to: String(name).trim(), homeassistant_rename: true });
     }
+    /** Removes a device from Zigbee2MQTT (as its frontend's Remove does). */
+    async removeZhaDevice(ieee) {
+      return this.mqtt.request("device/remove", { id: ieeeToZ2m(ieee), force: false, block: false });
+    }
   };
   __publicField(_Z2mApi, "system", "zigbee2mqtt");
   var Z2mApi = _Z2mApi;
+  [
+    "replacePlan",
+    "replaceRun",
+    "replaceCleanup",
+    "evidenceGet",
+    "settingsGet",
+    "settingsBackup",
+    "settingsPlan",
+    "settingsApply",
+    "settingsImport",
+    "watchRepairedDismiss",
+    "watchGet",
+    "watchPutBack",
+    "watchForget",
+    "watchPolicy",
+    "watchFallback",
+    "watchCheckAll",
+    "_reportRemoved",
+    "reportLeftGroup",
+    "deviceScans",
+    "activityGet"
+  ].forEach((name) => {
+    Z2mApi.prototype[name] = ZhaApi.prototype[name];
+  });
 
   // src/backends/index.js
   var BACKENDS = { zha: ZhaApi, zigbee2mqtt: Z2mApi };
@@ -3758,7 +3949,7 @@
     return [...eps.entries()].sort((a, b) => a[0] - b[0]).map(([endpoint, cl]) => ({ endpoint, clusters: [...cl.values()].sort((a, b) => a.cluster - b.cluster) }));
   }
   function applyItems(rows, selected) {
-    return (rows || []).filter((r) => r.state === "differs" && selected.has(rowKey(r))).map((r) => ({ endpoint: r.endpoint, cluster: r.cluster, attribute: r.attribute, value: r.saved }));
+    return (rows || []).filter((r) => r.state === "differs" && selected.has(rowKey(r))).map((r) => ({ endpoint: r.endpoint, cluster: r.cluster, attribute: r.attribute, value: r.saved, ...r.property ? { property: r.property } : {} }));
   }
   function planCounts(rows) {
     const c = { differs: 0, same: 0, not_on_device: 0, not_read: 0 };
@@ -3894,11 +4085,12 @@
     { id: "watch", label: "If it loses one", show: false, needs: "watch", title: "What happens when it loses a binding: Off, Tell me or Put back automatically." },
     { id: "lastScan", label: "Last scan", show: true, needs: null, title: "When its bindings were last read, and how it answered." },
     { id: "ota", label: "OTA server", show: true, needs: "ota", title: "The device it asks for firmware updates. It should be the coordinator. Click a cell to check it." },
+    { id: "update", label: "Update", show: true, needs: null, title: "A firmware update Home Assistant offers, and what the community found it changes. Click to see." },
     { id: "firmware", label: "Firmware", show: false, needs: null, title: "Firmware version, from Home Assistant's device registry." },
-    { id: "quirk", label: "Quirk", show: false, needs: null, title: "The ZHA quirk that adapts the device, if any. Point at it for the full name." },
-    { id: "lqi", label: "LQI", show: false, needs: null, title: `Link quality of the last message ${PRODUCT.system} received from it (0\u2013255, higher is better).` },
-    { id: "rssi", label: "RSSI", show: false, needs: null, title: `Signal strength of the last message ${PRODUCT.system} received from it, in dBm (closer to 0 is better).` },
-    { id: "lastSeen", label: "Last seen", show: false, needs: null, title: `When ${PRODUCT.system} last heard from it.` },
+    { id: "quirk", label: "Quirk", show: false, needs: "zha", title: "The ZHA quirk that adapts the device, if any. Point at it for the full name." },
+    { id: "lqi", label: "LQI", show: false, needs: "zha", title: `Link quality of the last message ${PRODUCT.system} received from it (0\u2013255, higher is better).` },
+    { id: "rssi", label: "RSSI", show: false, needs: "zha", title: `Signal strength of the last message ${PRODUCT.system} received from it, in dBm (closer to 0 is better).` },
+    { id: "lastSeen", label: "Last seen", show: false, needs: "zha", title: `When ${PRODUCT.system} last heard from it.` },
     { id: "available", label: "Available", show: false, needs: null, title: `Whether ${PRODUCT.system} currently considers it available.` },
     { id: "parent", label: "Parent", show: false, needs: "mesh", title: "For a battery device: the router it talks through, from the last network scan." },
     { id: "community", label: "Community database", show: false, needs: null, title: "Whether its model is in the community capabilities database." },
@@ -4012,7 +4204,7 @@
     <button class="btn btn-primary" id="btn-scan" title="Read current bindings from your Zigbee devices">Scan bindings</button>
     <button class="btn btn-small" id="btn-rescan-settings" title="Scan settings">\u2699</button>
     <a id="card-version" class="card-version muted" href="${CHANGELOG_URL}" target="_blank" rel="noopener"
-      title="${PRODUCT.name} v${CARD_VERSION}. Click to open the changelog.">v${CARD_VERSION}</a>
+      title="${PRODUCT.name} v${CARD_VERSION}${BUILD_TAG ? ` (test build ${BUILD_TAG})` : ""}. Click to open the changelog.">v${CARD_VERSION}${BUILD_TAG ? ` \xB7 ${BUILD_TAG}` : ""}</a>
   </div>
   <div id="rescan-settings-panel" class="filter-panel">
     <div class="filter-group">
@@ -4058,8 +4250,10 @@
     </div>
   </div>
   <div id="status" class="status" style="display:none"></div>
+  <div id="firmware-banner" class="stale-banner fw-banner" style="display:none"></div>
 
-  <div id="view-graph" class="view active">
+  <div id="view-scanner" class="view${IS_SCANNER ? " active" : ""}"></div>
+  <div id="view-graph" class="view${IS_SCANNER ? "" : " active"}">
     <div class="graph-toolbar">
       <label class="row"><input type="checkbox" id="f-coordinator"> Coordinator</label>
       <label class="row"><input type="checkbox" id="f-routers"> Routers</label>
@@ -4406,10 +4600,19 @@
   };
 
   // src/storage/ha-storage-provider.js
-  var WS_GET_STATE = "zha_bindings_manager/get_state";
-  var WS_SAVE_STATE = "zha_bindings_manager/save_state";
-  var WS_GET_CAPABILITIES = "zha_bindings_manager/get_capabilities";
+  var ws = (what, domain = PRODUCT.integration) => `${domain}/${what}`;
   var SAVE_DEBOUNCE_MS = 1500;
+  function mergeChanged(fresh, mine, { items = /* @__PURE__ */ new Set(), scanState = false, history = false } = {}) {
+    const base = fresh && typeof fresh === "object" ? fresh : { items: {}, scanState: null, history: {} };
+    const out = { ...base, items: { ...base.items || {} } };
+    const myItems = mine && mine.items || {};
+    items.forEach((k) => {
+      if (k in myItems) out.items[k] = myItems[k];
+    });
+    if (scanState) out.scanState = mine ? mine.scanState : null;
+    if (history) out.history = mine ? mine.history : {};
+    return out;
+  }
   var HaStorageProvider = class _HaStorageProvider extends StorageProvider {
     constructor(hass, cardId) {
       super();
@@ -4421,6 +4624,16 @@
       this._saveTimer = null;
       this._savePromise = null;
       this._resolveSave = null;
+      this._dirtyItems = /* @__PURE__ */ new Set();
+      this._dirtyScanState = false;
+      this._dirtyHistory = false;
+      if (typeof window !== "undefined" && window.addEventListener) {
+        const now = () => {
+          if (this._saveTimer) this.flush();
+        };
+        window.addEventListener("pagehide", now);
+        if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && now());
+      }
     }
     /** Feature detection — a static-ish helper rather than an instance
      *  method, since card.js needs an answer *before* deciding whether to
@@ -4438,10 +4651,10 @@
      *  - version: the integration's version (reported since 0.1.0).
      *  - bundledCardVersion: the card version the integration ships (1.0.0+).
      *  Unknown values are null. */
-    static async probe(hass) {
+    static async probe(hass, domain = PRODUCT.integration) {
       const none = { installed: false, available: false, version: null, bundledCardVersion: null, experimental: false, watch: false, replace: false, evidence: false, directUnbind: false, settingsBackup: false, otaServer: false, lqi: null, installationId: null, radioType: null, zigpyVersion: null, coordinatorFirmware: null };
       try {
-        const res = await hass.connection.sendMessagePromise({ type: WS_GET_CAPABILITIES });
+        const res = await hass.connection.sendMessagePromise({ type: ws("get_capabilities", domain) });
         if (!res || !res.available) return none;
         const str = (v) => typeof v === "string" && v ? v : null;
         const storageOff = !!(res.features && res.features.shared_storage === false);
@@ -4477,7 +4690,7 @@
     async _ensureLoaded() {
       if (this._state) return this._state;
       if (!this._loadPromise) {
-        this._loadPromise = this._hass.connection.sendMessagePromise({ type: WS_GET_STATE, card_id: this._cardId }).then((res) => {
+        this._loadPromise = this._hass.connection.sendMessagePromise({ type: ws("get_state"), card_id: this._cardId }).then((res) => {
           this._updatedAt = res ? res.updated_at : null;
           this._state = res && res.state || { items: {}, scanState: null, history: {} };
           return this._state;
@@ -4501,34 +4714,40 @@
     }
     async _flushSave() {
       this._saveTimer = null;
+      const items = new Set(this._dirtyItems);
+      const scanState = this._dirtyScanState;
+      const history = this._dirtyHistory;
+      this._dirtyItems.clear();
+      this._dirtyScanState = false;
+      this._dirtyHistory = false;
+      const save = () => this._hass.connection.sendMessagePromise({
+        type: ws("save_state"),
+        card_id: this._cardId,
+        state: this._state,
+        base_updated_at: this._updatedAt
+      });
       try {
-        const res = await this._hass.connection.sendMessagePromise({
-          type: WS_SAVE_STATE,
-          card_id: this._cardId,
-          state: this._state,
-          base_updated_at: this._updatedAt
-        });
+        const res = await save();
         this._updatedAt = res.updated_at;
       } catch (e) {
         if (e && e.code === "stale_write") {
           try {
             const fresh = await this._hass.connection.sendMessagePromise({
-              type: WS_GET_STATE,
+              type: ws("get_state"),
               card_id: this._cardId
             });
             this._updatedAt = fresh ? fresh.updated_at : null;
-            const res2 = await this._hass.connection.sendMessagePromise({
-              type: WS_SAVE_STATE,
-              card_id: this._cardId,
-              state: this._state,
-              base_updated_at: this._updatedAt
-            });
+            this._state = mergeChanged(fresh && fresh.state || null, this._state, { items, scanState, history });
+            const res2 = await save();
             this._updatedAt = res2.updated_at;
           } catch (e2) {
-            console.warn("ZHA Binding Map: shared save failed after a conflict retry:", e2.message || e2);
+            console.warn(`${PRODUCT.name}: shared save failed after a conflict retry:`, e2.message || e2);
           }
         } else {
-          console.warn("ZHA Binding Map: shared save failed:", e.message || e);
+          items.forEach((k) => this._dirtyItems.add(k));
+          if (scanState) this._dirtyScanState = true;
+          if (history) this._dirtyHistory = true;
+          console.warn(`${PRODUCT.name}: shared save failed:`, e.message || e);
         }
       } finally {
         if (this._resolveSave) this._resolveSave();
@@ -4557,6 +4776,7 @@
       const state = await this._ensureLoaded();
       if (!state.items) state.items = {};
       state.items[key] = value;
+      this._dirtyItems.add(key);
       this._scheduleSave();
       return true;
     }
@@ -4567,6 +4787,7 @@
     async setScanState(cardId, scanState) {
       const state = await this._ensureLoaded();
       state.scanState = scanState;
+      this._dirtyScanState = true;
       this._scheduleSave();
       return true;
     }
@@ -4577,6 +4798,7 @@
     async setHistory(cardId, history) {
       const state = await this._ensureLoaded();
       state.history = history;
+      this._dirtyHistory = true;
       this._scheduleSave();
       return true;
     }
@@ -4830,38 +5052,38 @@
   }
   var plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   var list = (names) => names.join(", ");
-  function groupSupportSummary(res, clusterLabel2, groupName) {
+  function groupSupportSummary(res, clusterLabel3, groupName) {
     if (!res.total) {
       return {
         level: "empty",
-        text: `${groupName} has no members yet, so nothing will act on ${clusterLabel2} commands sent to it.`
+        text: `${groupName} has no members yet, so nothing will act on ${clusterLabel3} commands sent to it.`
       };
     }
     const known = res.supported.length + res.unsupported.length;
     const unknownNote = res.unknown.length ? ` Not checked yet: ${list(res.unknown)}.` : "";
     if (!known) {
-      return { level: "unknown", text: `Checking which devices in ${groupName} support ${clusterLabel2}\u2026` };
+      return { level: "unknown", text: `Checking which devices in ${groupName} support ${clusterLabel3}\u2026` };
     }
     if (!res.unsupported.length) {
       return {
         level: "ok",
-        text: `${res.supported.length === res.total ? res.total === 1 ? "The device" : `All ${res.total} devices` : plural(res.supported.length, "device", "devices")} in ${groupName} support${res.supported.length === 1 ? "s" : ""} ${clusterLabel2}.${unknownNote}`
+        text: `${res.supported.length === res.total ? res.total === 1 ? "The device" : `All ${res.total} devices` : plural(res.supported.length, "device", "devices")} in ${groupName} support${res.supported.length === 1 ? "s" : ""} ${clusterLabel3}.${unknownNote}`
       };
     }
     if (!res.supported.length) {
       return {
         level: "warning",
-        text: `No device in ${groupName} supports ${clusterLabel2} (${list(res.unsupported)}). The binding can still be made, but nothing in the group will act on these commands.${unknownNote}`
+        text: `No device in ${groupName} supports ${clusterLabel3} (${list(res.unsupported)}). The binding can still be made, but nothing in the group will act on these commands.${unknownNote}`
       };
     }
     return {
       level: "info",
-      text: `${res.supported.length} of ${res.total} devices in ${groupName} support ${clusterLabel2} (${list(
+      text: `${res.supported.length} of ${res.total} devices in ${groupName} support ${clusterLabel3} (${list(
         res.supported
       )}). Not supported: ${list(res.unsupported)}, which will ignore these commands.${unknownNote}`
     };
   }
-  function groupSupportHealth(res, clusterLabel2, groupName) {
+  function groupSupportHealth(res, clusterLabel3, groupName) {
     if (!res.total) {
       return {
         level: "warning",
@@ -4876,17 +5098,17 @@
       return {
         level: "warning",
         code: "group_cluster_unsupported",
-        message: `No device in ${groupName} supports ${clusterLabel2}.`,
-        why: `The source sends ${clusterLabel2} commands to the group, but none of its members (${list(
+        message: `No device in ${groupName} supports ${clusterLabel3}.`,
+        why: `The source sends ${clusterLabel3} commands to the group, but none of its members (${list(
           res.unsupported
         )}) can act on them. The binding is valid but does nothing, and it uses one of the source's binding-table slots.`,
-        recommendation: `Remove this binding, or add a device that supports ${clusterLabel2} to the group.`
+        recommendation: `Remove this binding, or add a device that supports ${clusterLabel3} to the group.`
       };
     }
     return {
       level: "info",
       code: "group_cluster_partial",
-      message: `${res.supported.length} of ${res.total} devices in ${groupName} support ${clusterLabel2}.`,
+      message: `${res.supported.length} of ${res.total} devices in ${groupName} support ${clusterLabel3}.`,
       why: `Not supported: ${list(res.unsupported)}. Those devices ignore these commands, while the others act on them.`,
       recommendation: null
     };
@@ -5158,6 +5380,14 @@
 
   // src/styles.js
   var STYLE = `
+/* Zigbee Capabilities Scanner: one screen, no managing. */
+.scanner-mode .tabs, .scanner-mode #btn-scan, .scanner-mode #btn-rescan-settings,
+.scanner-mode #storage-mode-badge, .scanner-mode #search { display: none !important; }
+.scanner-intro p { margin: 4px 0 8px; }
+.scanner-table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.scanner-table th, .scanner-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--divider-color, #e0e0e0); vertical-align: middle; }
+.scanner-table td:last-child { text-align: right; white-space: nowrap; }
+#scanner-filter { max-width: 320px; }
 :host { display:block; max-width:100%; }
 .card {
   background: var(--ha-card-background, var(--card-background-color, #fff));
@@ -5339,6 +5569,22 @@ a.btn { display:inline-block; text-decoration:none; }
 .pending-list { margin:0; padding-left:20px; }
 .status-warning { background: rgba(255,152,0,0.16); color: var(--primary-text-color); }
 .status .status-action { margin-left:8px; flex:0 0 auto; }
+.fw-banner { background: rgba(33,150,243,0.12); }
+.fw-tag { font-size:0.85em; padding:1px 6px; border-radius:10px; white-space:nowrap; }
+.fw-good { background: rgba(76,206,172,0.18); color:#2e9e83; }
+.fw-warn { background: rgba(255,179,0,0.2); color:#b26a00; }
+.fw-info { background: rgba(33,150,243,0.14); color: var(--primary-color, #03a9f4); }
+a.fw-tag { text-decoration:none; }
+.drawer-fw { border-left:3px solid var(--primary-color, #03a9f4); padding-left:10px; }
+.fw-findings { list-style:none; padding-left:0; margin:6px 0; }
+.fw-findings li { margin:3px 0; }
+.fw-findings li.fw-good { background:none; color: inherit; }
+.fw-findings li.fw-bad { color:#b26a00; }
+.fw-tech { margin:4px 0 8px; }
+.ep-fw { margin:10px 0; }
+.fw-z2m { margin-top:8px; }
+.ep-fw-hint { font-size:0.85em; margin:6px 0; line-height:1.5; }
+.fw-tech summary { cursor:pointer; color: var(--secondary-text-color); font-size:0.9em; }
 .stale-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .stale-row > span { flex: 1 1 260px; }
 .lost-banner { background: rgba(219,68,55,0.10); }
@@ -5846,6 +6092,381 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
 }
 `;
 
+  // src/firmware-updates.js
+  function fileVersionInt(v) {
+    if (typeof v === "number") return Number.isInteger(v) && v >= 0 ? v : null;
+    if (typeof v !== "string") return null;
+    const s = v.trim();
+    if (/^0x[0-9a-f]{1,8}$/i.test(s)) return parseInt(s, 16);
+    if (/^\d{1,10}$/.test(s)) return Number(s);
+    return null;
+  }
+  function updateInfo(hass, deviceRegId) {
+    if (!hass || !deviceRegId || !hass.entities || !hass.states) return null;
+    for (const [entityId, ent] of Object.entries(hass.entities)) {
+      if (!entityId.startsWith("update.") || !ent || ent.device_id !== deviceRegId) continue;
+      const st = hass.states[entityId];
+      if (!st) continue;
+      const a = st.attributes || {};
+      const installed = a.installed_version != null ? String(a.installed_version) : null;
+      const latest = a.latest_version != null ? String(a.latest_version) : null;
+      return {
+        entityId,
+        installed,
+        latest,
+        installedInt: fileVersionInt(installed),
+        latestInt: fileVersionInt(latest),
+        available: st.state === "on" && !!latest && latest !== installed,
+        inProgress: a.in_progress === true || typeof a.in_progress === "number" || typeof a.update_percentage === "number",
+        releaseUrl: a.release_url || null,
+        releaseSummary: a.release_summary || null
+      };
+    }
+    return null;
+  }
+  function deviceDocUrl(manufacturerSlug, modelSlug) {
+    return `https://raw.githubusercontent.com/${CAPABILITY_DB_REPO}/main/data/${manufacturerSlug}/${modelSlug}.json`;
+  }
+  function versionPairs(deviceDoc) {
+    const pairs = /* @__PURE__ */ new Map();
+    for (const o of deviceDoc && deviceDoc.observations || []) {
+      const id = o && o.identity || {};
+      const n = fileVersionInt(id.registry_firmware);
+      if (n == null || !id.sw_build_id) continue;
+      if (!pairs.has(n)) pairs.set(n, /* @__PURE__ */ new Set());
+      pairs.get(n).add(String(id.sw_build_id));
+    }
+    return pairs;
+  }
+  function entriesForVersion(entries, versionInt, pairs) {
+    if (versionInt == null) return [];
+    return (entries || []).filter((e) => sameVersion(e.firmware, versionInt, pairs));
+  }
+  function sameVersion(name, versionInt, pairs) {
+    if (versionInt == null || name == null) return false;
+    if (fileVersionInt(name) === versionInt) return true;
+    const names = pairs && pairs.get(versionInt);
+    return !!names && names.has(String(name));
+  }
+  var hex43 = (n) => `0x${Number(n).toString(16).padStart(4, "0")}`;
+  var cid = (c) => typeof c === "number" ? hex43(c) : String(c).toLowerCase();
+  var IN_MEANING = {
+    "0x0004": "can be added to groups",
+    "0x0005": "supports scenes",
+    "0x0006": "can be switched on and off",
+    "0x0008": "can be dimmed",
+    "0x0019": "acts as a firmware update server for other devices",
+    "0x0020": "supports poll control (a battery device checks in on a schedule)",
+    "0x0102": "can be controlled as a blind or cover",
+    "0x0201": "works as a thermostat",
+    "0x0202": "has fan control",
+    "0x0300": "supports colour control",
+    "0x0400": "reports light level",
+    "0x0402": "reports temperature",
+    "0x0405": "reports humidity",
+    "0x0406": "reports occupancy",
+    "0x0500": "works as an alarm or contact sensor",
+    "0x0702": "reports energy use",
+    "0x0b04": "reports power, voltage and current",
+    "0x0b05": "reports diagnostics"
+  };
+  var OUT_MEANING = {
+    "0x0005": "can recall scenes on other devices directly",
+    "0x0006": "can switch other devices on and off directly",
+    "0x0008": "can dim other devices directly",
+    "0x0102": "can control blinds directly",
+    "0x0300": "can change other lights' colour directly"
+  };
+  var COMMAND_MEANING = {
+    "0x0006:66": "can switch itself off after a set time",
+    "0x0006:64": "supports switching off with an effect",
+    "0x0006:65": "can recall its last state when switched on",
+    "0x0008:7": "supports stopping a dim part-way"
+  };
+  var GOOD_TO_LOSE_IN = /* @__PURE__ */ new Set(["0x0019"]);
+  var QUIET_OUT = /* @__PURE__ */ new Set(["0x0000", "0x0003", "0x0019", "0x000a"]);
+  var QUIET_IN = /* @__PURE__ */ new Set(["0x0000", "0x0003", "0xfc57"]);
+  var isMaker = (c) => /^0x[0-9a-f]{4}$/.test(c) && parseInt(c, 16) >= 64512;
+  var bindable = (outs) => (outs || []).map(cid).filter((c) => OUT_MEANING[c]);
+  function clusterLabel2(entry, c, nameFor) {
+    const fromEntry = entry && entry.clusters && entry.clusters[c] && entry.clusters[c].name;
+    return nameFor && nameFor(c) || fromEntry || c;
+  }
+  function compareFirmware(fromEntries, toEntries, { nameFor = null } = {}) {
+    const byEp = (list3) => {
+      const m = /* @__PURE__ */ new Map();
+      for (const e of list3 || []) if (Number(e.endpoint) !== 242 && !m.has(Number(e.endpoint))) m.set(Number(e.endpoint), e);
+      return m;
+    };
+    const A = byEp(fromEntries);
+    const B = byEp(toEntries);
+    const out = [];
+    if (!A.size || !B.size) return out;
+    const allEps = /* @__PURE__ */ new Set([...A.keys(), ...B.keys()]);
+    for (const [ep, b] of B) {
+      const a = A.get(ep);
+      if (!a) {
+        const binds = bindable(b.out_clusters);
+        out.push({
+          kind: "endpoint",
+          change: "added",
+          endpoint: ep,
+          good: binds.length > 0,
+          text: binds.length ? `New endpoint ${ep}: ${binds.map((c) => OUT_MEANING[c]).join(", ")}` : `New endpoint ${ep}`
+        });
+        continue;
+      }
+      for (const [side, meaning, quiet] of [
+        ["in_clusters", IN_MEANING, QUIET_IN],
+        ["out_clusters", OUT_MEANING, QUIET_OUT]
+      ]) {
+        const ca = new Set((a[side] || []).map(cid));
+        const cb = new Set((b[side] || []).map(cid));
+        for (const c of cb) {
+          if (ca.has(c) || quiet.has(c)) continue;
+          const words = meaning[c];
+          const bad = side === "in_clusters" && GOOD_TO_LOSE_IN.has(c);
+          out.push({
+            kind: "cluster",
+            change: "added",
+            endpoint: ep,
+            cluster: c,
+            side,
+            good: !bad && !!words,
+            bad,
+            technical: !words,
+            text: words ? `${cap(words)}` : side === "in_clusters" && isMaker(c) ? `Adds the maker's own settings (cluster ${c})` : `Adds ${clusterLabel2(b, c, nameFor)}`
+          });
+        }
+        for (const c of ca) {
+          if (cb.has(c) || quiet.has(c)) continue;
+          const words = meaning[c];
+          const good = side === "in_clusters" && GOOD_TO_LOSE_IN.has(c);
+          out.push({
+            kind: "cluster",
+            change: "removed",
+            endpoint: ep,
+            cluster: c,
+            side,
+            good,
+            bad: !good && !!words,
+            technical: !words,
+            text: good ? `No longer ${words}, so it can't hold up other devices' updates` : words ? `No longer ${words}` : `Drops ${clusterLabel2(a, c, nameFor)}`
+          });
+        }
+      }
+      for (const [c, cb] of Object.entries(b.clusters || {})) {
+        const key = cid(c);
+        const ca = a.clusters && (a.clusters[c] || a.clusters[key]);
+        if (!ca) continue;
+        const checked = (ca.commands_received_scan_count || 0) > 0;
+        if (checked) {
+          const before = new Map((ca.commands_received || []).map((r) => [Number(r.id), r]));
+          for (const r of cb.commands_received || []) {
+            if (!r.present || r.conflicting) continue;
+            const old = before.get(Number(r.id));
+            if (old && old.present) continue;
+            const words = COMMAND_MEANING[`${key}:${Number(r.id)}`];
+            out.push({
+              kind: "command",
+              change: "added",
+              endpoint: ep,
+              cluster: key,
+              good: true,
+              technical: !words && !r.name,
+              text: words ? `${cap(words)}` : `${clusterLabel2(b, key, nameFor)}: accepts "${r.name || `command ${r.id}`}"`
+            });
+          }
+          if ((cb.commands_received_scan_count || 0) > 0) {
+            const after = new Map((cb.commands_received || []).map((r) => [Number(r.id), r]));
+            for (const r of ca.commands_received || []) {
+              if (!r.present || r.conflicting) continue;
+              const now = after.get(Number(r.id));
+              if (!now || now.present) continue;
+              out.push({
+                kind: "command",
+                change: "removed",
+                endpoint: ep,
+                cluster: key,
+                bad: true,
+                text: `${clusterLabel2(a, key, nameFor)}: no longer accepts "${r.name || `command ${r.id}`}"`
+              });
+            }
+          }
+        }
+        const attrsA = ca.attributes_confirmed || [];
+        if (attrsA.length) {
+          const ids2 = new Set(attrsA.map((x) => Number(x.id)));
+          const added = (cb.attributes_confirmed || []).filter((x) => !ids2.has(Number(x.id)) && Number(x.id) < 65520);
+          if (added.length) {
+            const label = isMaker(key) ? "Maker's own settings" : clusterLabel2(b, key, nameFor);
+            const nameOf = (x) => {
+              const n = x.resolved_name || x.name;
+              return n && !/^(0x)?[0-9a-f]+$/i.test(n) ? n.replace(/_/g, " ") : null;
+            };
+            const named = added.filter((x) => nameOf(x));
+            const unnamed = added.filter((x) => !nameOf(x));
+            const line = (list3, words, technical) => ({
+              kind: "attribute",
+              change: "added",
+              endpoint: ep,
+              cluster: key,
+              good: true,
+              technical,
+              text: `${label}: ${list3.length} new setting${list3.length === 1 ? "" : "s"} or reading${list3.length === 1 ? "" : "s"} (${words.join(", ")})`
+            });
+            if (named.length) out.push(line(named, named.map(nameOf), false));
+            if (unnamed.length) out.push(line(unnamed, unnamed.map((x) => `setting ${hex43(x.id)}`), true));
+          }
+        }
+      }
+    }
+    for (const [ep, a] of A) {
+      if (B.has(ep)) continue;
+      const binds = bindable(a.out_clusters);
+      out.push({ kind: "endpoint", change: "removed", endpoint: ep, bad: true, text: `Endpoint ${ep} is gone${binds.length ? ` (it ${binds.map((c) => OUT_MEANING[c]).join(", ")})` : ""}` });
+    }
+    const merged = /* @__PURE__ */ new Map();
+    for (const f of out) {
+      const k = f.kind === "endpoint" ? `${f.kind}|${f.change}|${f.endpoint}` : `${f.kind}|${f.change}|${f.text}`;
+      if (merged.has(k)) merged.get(k).endpoints.push(f.endpoint);
+      else merged.set(k, { ...f, base: f.text, endpoints: [f.endpoint] });
+    }
+    const list2 = [...merged.values()].map((f) => {
+      if (f.kind === "endpoint" || allEps.size < 2) return f;
+      const eps = [...new Set(f.endpoints)].sort((x, y) => x - y);
+      const shared = [...allEps].filter((e) => A.has(e) && B.has(e));
+      const label = eps.length === shared.length && eps.length > 1 ? "every endpoint" : eps.length === 1 ? `endpoint ${eps[0]}` : `endpoints ${eps.slice(0, -1).join(", ")} and ${eps[eps.length - 1]}`;
+      return { ...f, text: `${f.text} (${label})` };
+    });
+    const rank = (f) => f.bad ? 0 : f.kind === "endpoint" ? 1 : f.kind === "command" ? 2 : f.kind === "cluster" ? 3 : 4;
+    return list2.sort((x, y) => rank(x) - rank(y) || x.endpoint - y.endpoint);
+  }
+  function cap(s) {
+    return s ? s[0].toUpperCase() + s.slice(1) : s;
+  }
+  function issueFindings(knownIssuesDoc, key, fromInt, toInt, pairs = null) {
+    const dev = knownIssuesDoc && knownIssuesDoc.devices && knownIssuesDoc.devices[key];
+    if (!dev || toInt == null) return [];
+    return issueChanges(
+      dev.issues,
+      (name) => fromInt != null && sameVersion(name, fromInt, pairs),
+      (name) => sameVersion(name, toInt, pairs)
+    );
+  }
+  function issueChanges(issues, isFrom, isTo) {
+    const out = [];
+    for (const issue of issues || []) {
+      const rows = issue.firmware || [];
+      const onTo = rows.find((r) => isTo(r.firmware));
+      const onFrom = rows.find((r) => isFrom(r.firmware));
+      const reports = (r) => `${r.bad} report${r.bad === 1 ? "" : "s"}`;
+      if (onTo && onTo.bad > 0) {
+        out.push({ kind: "issue", change: "problem", bad: true, issueId: issue.id, text: `Reported problem: ${issue.title} (${reports(onTo)} on this version${issue.confirmed ? "" : ", not confirmed"})` });
+      } else if (onFrom && onFrom.bad > 0 && onTo && onTo.good > 0) {
+        out.push({ kind: "issue", change: "fixed", good: true, issueId: issue.id, text: `Fixes a reported problem: ${issue.title.charAt(0).toLowerCase()}${issue.title.slice(1)} (${onTo.good} good report${onTo.good === 1 ? "" : "s"} on this version)` });
+      }
+    }
+    return out;
+  }
+  function assessUpdate({ info, entries, pairs, knownIssues, key, nameFor }) {
+    if (!info || !info.available) return null;
+    const nameOf = (n) => pairs && pairs.get(n) ? [...pairs.get(n)][0] : null;
+    const base = { info, findings: [], status: "no-model", names: { from: nameOf(info.installedInt), to: nameOf(info.latestInt) } };
+    if (!entries || !entries.length) return base;
+    if (info.latestInt == null || info.installedInt == null) return { ...base, status: "unmatched" };
+    const toEntries = entriesForVersion(entries, info.latestInt, pairs);
+    const fromEntries = entriesForVersion(entries, info.installedInt, pairs);
+    const issues = issueFindings(knownIssues, key, info.installedInt, info.latestInt, pairs);
+    if (!toEntries.length) return { ...base, findings: issues, status: issues.length ? "findings" : "unknown-new", needScanOfNew: true, scanPaired: !!(pairs && pairs.get(info.latestInt)) };
+    let diff = fromEntries.length ? compareFirmware(fromEntries, toEntries, { nameFor }) : [];
+    if (issues.some((f) => f.change === "fixed" && f.issueId === "scan:ota_server")) {
+      diff = diff.filter((f) => !(f.kind === "cluster" && f.cluster === "0x0019" && f.side === "in_clusters" && f.change === "removed"));
+    }
+    const findings = [...issues.filter((f) => f.bad), ...issues.filter((f) => !f.bad), ...diff];
+    if (!fromEntries.length) return { ...base, findings, status: findings.length ? "findings" : "unmatched", fromUnknown: true };
+    return { ...base, findings, status: findings.length ? "findings" : "same", scannedBoth: true };
+  }
+  function updateTag(a) {
+    if (!a) return null;
+    const bad = a.findings.find((f) => f.bad && f.kind === "issue");
+    if (bad) return { text: "Reported problem", level: "warn" };
+    if (a.status === "findings") {
+      const plain = a.findings.filter((f) => !f.technical);
+      if (!plain.length) return { text: "Technical changes", level: "info" };
+      const good = plain.filter((f) => f.good).length;
+      const lost = plain.filter((f) => f.bad).length;
+      if (good && !lost) return { text: `${good} improvement${good === 1 ? "" : "s"}`, level: "good" };
+      if (lost && !good) return { text: `${lost} thing${lost === 1 ? "" : "s"} removed`, level: "warn" };
+      return { text: `${plain.length} change${plain.length === 1 ? "" : "s"}`, level: "info" };
+    }
+    if (a.status === "same") return { text: "No changes found", level: "info" };
+    if (a.status === "unknown-new") return { text: "Be the first to share", level: "info" };
+    return { text: "Update available", level: "info" };
+  }
+  function findingsHtml(findings, esc) {
+    const icon = (f) => f.bad ? "\u26A0" : f.good ? "\u2713" : "\u2022";
+    const li = (f) => `<li class="${f.bad ? "fw-bad" : f.good ? "fw-good" : ""}">${icon(f)} ${esc(f.text)}</li>`;
+    const plain = (findings || []).filter((f) => !f.technical);
+    const tech = (findings || []).filter((f) => f.technical);
+    return `${plain.length ? `<ul class="fw-findings">${plain.map(li).join("")}</ul>` : `<p class="hint">Only technical changes: settings and features known only by their number so far.</p>`}${tech.length ? `<details class="fw-tech"${plain.length ? "" : " open"}><summary>Technical details (${tech.length})</summary><ul class="fw-findings">${tech.map(li).join("")}</ul>
+          <p class="hint">Settings and features the maker added for its own use. Home Assistant or Zigbee2MQTT may offer some of them as options once they support this version.</p></details>` : ""}`;
+  }
+  var dotted = (s) => typeof s === "string" && /^\d+(\.\d+)+$/.test(s);
+  function cmpDotted(a, b) {
+    const x = a.split(".").map(Number);
+    const y = b.split(".").map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      const d = (x[i] || 0) - (y[i] || 0);
+      if (d) return d < 0 ? -1 : 1;
+    }
+    return 0;
+  }
+  function z2mChanges(doc, key, fromName, toName = null) {
+    const m = doc && doc.models && doc.models[key];
+    if (!m || !dotted(fromName) || toName != null && !dotted(toName)) return null;
+    const steps = (m.changes || []).filter((c) => cmpDotted(c.from, fromName) >= 0 && (toName == null || cmpDotted(c.to, toName) <= 0));
+    let newer = false;
+    if (m.newer && (toName == null || cmpDotted(toName, m.newer.from) > 0) && cmpDotted(fromName, m.newer.from) <= 0) {
+      steps.push(m.newer);
+      newer = true;
+    }
+    if (!steps.length) return null;
+    const key2 = (f) => `${f.kind}:${f.id}`;
+    const added = /* @__PURE__ */ new Map();
+    const removed = /* @__PURE__ */ new Map();
+    for (const s of steps) {
+      for (const f of s.added || []) {
+        if (removed.has(key2(f))) removed.delete(key2(f));
+        else added.set(key2(f), f);
+      }
+      for (const f of s.removed || []) {
+        if (added.has(key2(f))) added.delete(key2(f));
+        else removed.set(key2(f), f);
+      }
+    }
+    if (!added.size && !removed.size) return null;
+    return { added: [...added.values()], removed: [...removed.values()], newer, sourceVersion: doc.source_version || null };
+  }
+  function z2mHtml(z, esc, { confirmed = false, newerText = "firmware newer than anyone has shared" } = {}) {
+    if (!z) return "";
+    const group = (list2, kind) => list2.filter((f) => f.kind === kind);
+    const names = (list2) => list2.map((f) => `<span title="${esc(f.description || "")}">${esc(f.label)}</span>`).join(", ");
+    const lines = [];
+    const acts = group(z.added, "action");
+    const sets = group(z.added, "setting");
+    const reads = group(z.added, "reading");
+    if (acts.length) lines.push(`<li class="fw-good">\u2713 New actions: ${names(acts)}</li>`);
+    if (sets.length) lines.push(`<li class="fw-good">\u2713 New settings: ${names(sets)}</li>`);
+    if (reads.length) lines.push(`<li class="fw-good">\u2713 New readings: ${names(reads)}</li>`);
+    if (z.removed.length) lines.push(`<li class="fw-bad">\u26A0 No longer offered: ${names(z.removed)}</li>`);
+    return `<div class="fw-z2m">
+    <p><strong>Zigbee2MQTT says</strong>${z.newer ? ` (for ${esc(newerText)})` : ""}:</p>
+    <ul class="fw-findings">${lines.join("")}</ul>
+    <p class="hint">${confirmed ? "Owners have shared reports on this version." : "Not confirmed by an owner yet."} ${acts.length ? "Actions are events Zigbee2MQTT passes to Home Assistant for automations: they need Home Assistant. Only presses a device sends as standard commands can also be bound to another device." : ""} From Zigbee2MQTT's device definitions${z.sourceVersion ? ` (zigbee-herdsman-converters ${esc(z.sourceVersion)})` : ""}.</p>
+  </div>`;
+  }
+
   // src/unbind-errors.js
   function toolkitErrorText(err) {
     const msg = err && (err.message || String(err)) || "";
@@ -5861,12 +6482,15 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
     if (real.some((e) => /NO_ENTRY/.test(e))) {
       return "The device answered NO_ENTRY: it says it has no such binding, although its binding table lists it. Some devices won't remove a binding they created themselves. A factory reset of the device clears it.";
     }
+    if (real.some((e) => /NOT_PERMITTED|NOT_AUTHORIZED/.test(e))) {
+      return "The device refused (NOT_PERMITTED): it won't let this binding be removed by request. Some newer firmware only accepts binding changes for a short time after joining. A factory reset of the device clears its bindings.";
+    }
     if (real.some((e) => /NOT_SUPPORTED/.test(e))) {
       return "The device answered NOT_SUPPORTED: it doesn't let bindings be removed this way. A factory reset of the device clears them.";
     }
     if (real.length) {
       const fromDevice = real.every((e) => /^the device /i.test(e));
-      return `${fromDevice ? "" : "zha-toolkit said: "}${real.slice(0, 2).join("; ")}${real.length > 2 ? " (and more)" : ""}.`.replace(/^the/, "The");
+      return `${fromDevice ? "" : `${IS_ZHA ? "zha-toolkit" : "Zigbee2MQTT"} said: `}${real.slice(0, 2).join("; ")}${real.length > 2 ? " (and more)" : ""}.`.replace(/^the/, "The");
     }
     return "";
   }
@@ -5952,8 +6576,8 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       if (!d.answered || errs.length && errs.every(noAnswerError)) {
         return d.battery ? `${d.name} didn't answer: it's on battery, so wake it (press a button) and try again.` : `${d.name} didn't answer: it may be offline or switched off at the wall.`;
       }
-      if (errs.length) return `${d.name}: zha-toolkit said ${errs.slice(0, 2).join("; ")}.`;
-      return `${d.name}: zha-toolkit reported success, but the binding is still there.`;
+      if (errs.length) return `${d.name}: ${IS_ZHA ? "zha-toolkit" : "Zigbee2MQTT"} said ${errs.slice(0, 2).join("; ")}.`;
+      return `${d.name}: ${IS_ZHA ? "zha-toolkit" : "Zigbee2MQTT"} reported success, but the binding is still there.`;
     });
   }
   var groupIdHex = (id) => `0x${Number(id).toString(16).padStart(4, "0")}`;
@@ -6507,7 +7131,7 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
         areas: /* @__PURE__ */ new Set()
         // area_id ("__none__" for "no area") — empty = show all
       };
-      this._view = "graph";
+      this._view = IS_SCANNER ? "scanner" : "graph";
       this._capExpMode = "explore";
       this._capExpIndex = null;
       this._capExpLoading = false;
@@ -6599,15 +7223,30 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
     set hass(hass) {
       const first = !this._hass;
       this._hass = hass;
-      if (this._api && !IS_ZHA) this._api.setHass(hass);
-      else this._api = createBackend(hass, ZIGBEE_SYSTEM, { baseTopic: this._config && this._config.base_topic || "zigbee2mqtt" });
+      const picked = IS_SCANNER ? this._system || pickSystem(hass, this._config) : null;
+      let lateSwitch = false;
+      if (IS_SCANNER && picked && !this._system) {
+        this._system = picked;
+        if (this._api && this._api.system !== picked) {
+          this._api = null;
+          lateSwitch = !first;
+        }
+      }
+      this._noSystem = IS_SCANNER && !picked;
+      const system = IS_SCANNER ? picked || "zha" : ZIGBEE_SYSTEM;
+      if (IS_SCANNER) useSystem(system);
+      if (this._api && this._api.setHass && this._api.system === system) this._api.setHass(hass);
+      else if (!this._api || system === "zha" || this._api.system !== system)
+        this._api = createBackend(hass, system, { baseTopic: this._config && this._config.base_topic || "zigbee2mqtt" });
+      if (lateSwitch) this._reloadDevices({ quiet: true }).then(() => this._render());
       this._api.watchEnabled = !!this._watchEnabled;
-      this._api.directUnbind = !!this._directUnbind;
+      if (IS_ZHA) this._api.directUnbind = !!this._directUnbind;
       if (first) {
         this._render();
         this._loadAll();
         this._subscribeRegistry();
       }
+      this._fwMaybeRefresh();
     }
     get hass() {
       return this._hass;
@@ -6831,7 +7470,27 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
      *  inventing new dialog UI for something that happens at most once per
      *  browser. */
     async _resolveStorageProvider() {
-      const probe = IS_ZHA ? await HaStorageProvider.probe(this._hass) : { available: false, installed: false };
+      if (IS_SCANNER) {
+        let probe2 = await HaStorageProvider.probe(this._hass, "zha_bindings_manager").catch(() => ({}));
+        if (!probe2.installationId && !IS_ZHA) probe2 = await HaStorageProvider.probe(this._hass, "zigbee_network_manager").catch(() => ({}));
+        this._integrationEnv = IS_ZHA ? { version: probe2.version || "", radio_type: probe2.radioType || "", zigpy_version: probe2.zigpyVersion || "", coordinator_firmware: probe2.coordinatorFirmware || "" } : {};
+        this._installationIdFromIntegration = probe2.installationId || null;
+        this._backendAvailable = false;
+        this._experimental = false;
+        this._experimentalKnown = true;
+        this._storageMode = "local";
+        this._storage = this._localStorage;
+        this._toggleExperimentalUi();
+        return;
+      }
+      const probe = await HaStorageProvider.probe(this._hass);
+      if (!IS_ZHA) {
+        probe.experimental = true;
+        if (!probe.installationId) {
+          const zbm = await HaStorageProvider.probe(this._hass, "zha_bindings_manager").catch(() => ({}));
+          if (zbm && zbm.installationId) probe.installationId = zbm.installationId;
+        }
+      }
       this._backendAvailable = probe.available;
       this._backendInstalled = probe.installed;
       this._backendVersion = probe.version;
@@ -6847,7 +7506,7 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       this._installationIdFromIntegration = probe.installationId || null;
       if (this._api) {
         this._api.watchEnabled = this._watchEnabled;
-        this._api.directUnbind = this._directUnbind;
+        if (IS_ZHA) this._api.directUnbind = this._directUnbind;
       }
       this._lqiThr = probe.lqi || { ...LQI_RECOMMENDED };
       this._experimentalKnown = true;
@@ -6882,7 +7541,12 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
         return;
       }
       const useShared = confirm(
-        "ZHA Bindings Manager found shared storage (the ZHA Bindings Manager integration) on this Home Assistant instance.\n\nUse shared storage? Anything shared storage is missing (bindings, floor plan, filters, and other settings) will be filled in from this browser's local copy. Anything already saved there \u2014 e.g. from another browser or device \u2014 will NOT be overwritten.\n\nOK \u2014 use shared storage\nCancel \u2014 keep using this browser only"
+        `${PRODUCT.name} found shared storage (the ${PRODUCT.name} integration) on this Home Assistant instance.
+
+Use shared storage? Anything shared storage is missing (bindings, floor plan, filters, and other settings) will be filled in from this browser's local copy. Anything already saved there \u2014 e.g. from another browser or device \u2014 will NOT be overwritten.
+
+OK \u2014 use shared storage
+Cancel \u2014 keep using this browser only`
       );
       if (useShared) {
         await this._fillMissingBackendDataFromLocal(haStorage);
@@ -6968,7 +7632,7 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       if (badge) {
         if (this._storageMode === "shared") {
           badge.textContent = "\u2601 Shared in Home Assistant";
-          badge.title = "This card's scan data is saved centrally via the ZHA Bindings Manager integration \u2014 available from any browser or device.";
+          badge.title = `This card's scan data is saved centrally via the ${PRODUCT.name} integration \u2014 available from any browser or device.`;
         } else if (this._storageMode === "local") {
           badge.textContent = "\u{1F512} This browser only";
           badge.title = this._backendAvailable ? "This card's scan data is saved only in this browser. A shared backend is installed but you've chosen not to use it \u2014 see the \u2699 settings panel to change that." : "This card's scan data is saved only in this browser. See the \u2699 settings panel for an optional way to share it across devices.";
@@ -6979,7 +7643,7 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       }
       const detail = this._q("#storage-mode-detail");
       if (detail) {
-        detail.textContent = this._storageMode === "shared" ? "Using shared storage: this browser's scan data is saved via the ZHA Bindings Manager integration, so it's the same data in every browser and device that opens this card." : "Using this browser's local storage: scan data is only available here, not shared with other browsers or devices.";
+        detail.textContent = this._storageMode === "shared" ? `Using shared storage: this browser's scan data is saved via the ${PRODUCT.name} integration, so it's the same data in every browser and device that opens this card.` : "Using this browser's local storage: scan data is only available here, not shared with other browsers or devices.";
       }
       const backendLine = this._q("#backend-version-line");
       if (backendLine) {
@@ -7390,7 +8054,7 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       <div class="stale-row">
         <span><strong>${sum.total} lost binding${sum.total === 1 ? "" : "s"}</strong> on ${nDev} device${nDev === 1 ? "" : "s"}:
           ${nDev === 1 ? "it" : "they"} had ${sum.total === 1 ? "this binding" : "these bindings"} before and ${nDev === 1 ? "doesn't" : "don't"} any more,
-          and ${sum.total === 1 ? "it wasn't" : "they weren't"} removed in ZHA Bindings Manager, so a button may no longer control what it used to.${sum.queued ? ` ${sum.queued} ${sum.queued === 1 ? "is" : "are"} asleep: ${sum.queued === 1 ? "it'll" : "they'll"} be put back the next time you press one of ${sum.queued === 1 ? "its" : "their"} buttons.` : ""}</span>
+          and ${sum.total === 1 ? "it wasn't" : "they weren't"} removed in ${PRODUCT.name}, so a button may no longer control what it used to.${sum.queued ? ` ${sum.queued} ${sum.queued === 1 ? "is" : "are"} asleep: ${sum.queued === 1 ? "it'll" : "they'll"} be put back the next time you press one of ${sum.queued === 1 ? "its" : "their"} buttons.` : ""}</span>
         <button class="btn btn-small" id="btn-lost-show">${this._lostOpen ? "Hide" : "Show"}</button>
         <button class="btn btn-small" id="btn-lost-check" ${busy ? "disabled" : ""} title="Read every watched device's binding table now">${busy === "Check for lost bindings" ? "Checking\u2026" : "Check again"}</button>
         <button class="btn btn-small btn-primary" id="btn-lost-put-back-all" ${busy ? "disabled" : ""}>${busy === "Put all back" ? "Putting back\u2026" : "Put all back"}</button>
@@ -7434,7 +8098,7 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
           `${r.missingGroups.length} group membership${r.missingGroups.length === 1 ? "" : "s"} (${r.missingGroups.map((g) => g.name).join(", ")})`
         );
       if (this._settingsEnabled) parts.push("its settings");
-      if (!parts.length) return "nothing that ZHA Bindings Manager knew about";
+      if (!parts.length) return `nothing that ${PRODUCT.name} knew about`;
       return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
     }
     _wireRepairedButtons(scope) {
@@ -7694,7 +8358,7 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       <div class="drawer-section-title">Configuration</div>
       <p class="hint">${escapeHtml(status)}${battery ? " It runs on battery: press one of its buttons just before backing up or restoring." : ""}</p>
       <div class="drawer-settings-actions">
-        <button class="btn btn-small" id="drawer-settings-backup" ${busy ? "disabled" : ""} title="Reads every setting ZHA knows on this device and saves it">${busy ? "Reading\u2026" : "Back up now"}</button>
+        <button class="btn btn-small" id="drawer-settings-backup" ${busy ? "disabled" : ""} title="Reads every setting ${PRODUCT.system} knows on this device and saves it">${busy ? "Reading\u2026" : "Back up now"}</button>
         ${any ? `<button class="btn btn-small" id="drawer-settings-view" title="See the saved settings next to what it has now, and restore them">View and restore\u2026</button>
                <button class="btn btn-small" id="drawer-settings-apply" title="Copy these settings to another device, for example its replacement">Apply to another device\u2026</button>
                <button class="btn btn-small" id="drawer-settings-export" title="Download the latest backup as a file">Export</button>` : ""}
@@ -7703,9 +8367,9 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       </div>
       <details class="drawer-lost-expect"><summary>What's saved</summary>
         <ul>
-          <li>Every setting ZHA knows on each endpoint: power-on behaviour, dimming levels and speeds, and maker-specific settings its quirk defines (for example SONOFF's detach-relay mode and network LED).</li>
+          <li>${IS_ZHA ? "Every setting ZHA knows on each endpoint: power-on behaviour, dimming levels and speeds, and maker-specific settings its quirk defines (for example SONOFF's detach-relay mode and network LED)." : "Every setting Zigbee2MQTT lists for it as configuration: power-on behaviour, LED indicator, detach relay and similar, as its device page in Zigbee2MQTT shows them."}</li>
           <li>Its group memberships and bindings, for the record. Bindings are put back by Lost bindings, groups by Restore everything.</li>
-          <li>Not saved: settings ZHA has no definition for (there's no safe way to write them back), timers, and identify, time, poll and update settings.</li>
+          <li>${IS_ZHA ? "Not saved: settings ZHA has no definition for (there's no safe way to write them back), timers, and identify, time, poll and update settings." : "Not saved: controls (on/off, brightness, colour, position), and anything Zigbee2MQTT can't write."}</li>
           <li>Nothing is written until you've seen the list and pressed Write. Each setting is read back afterwards.</li>
         </ul>
       </details>
@@ -8049,6 +8713,297 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
         el.style.display = "none";
       });
     }
+    // -------------------------------------------------------------------
+    // Firmware updates: "should I install it?" (1.16.0)
+    // Whether there's an update comes from Home Assistant's update entity for
+    // the device, only. What it changes comes from the community database,
+    // where both versions can be matched exactly (src/firmware-updates.js).
+    // -------------------------------------------------------------------
+    /** Cheap check on every hass update: recompute only when an update
+     *  entity's versions change, or the device list does. */
+    _fwMaybeRefresh() {
+      if (IS_SCANNER || !this._hass || !this._loaded) return;
+      const h = this._hass;
+      if (h.entities !== this._fwEntitiesRef) {
+        this._fwEntitiesRef = h.entities;
+        this._fwEntityIds = Object.keys(h.entities || {}).filter((id) => id.startsWith("update."));
+      }
+      const sig = this._devices.length + "|" + (this._fwEntityIds || []).map((id) => {
+        const st = h.states[id];
+        return st ? `${id}=${st.state}:${st.attributes.installed_version}:${st.attributes.latest_version}:${st.attributes.in_progress}` : id;
+      }).join(",");
+      if (sig === this._fwSig) return;
+      this._fwSig = sig;
+      clearTimeout(this._fwTimer);
+      this._fwTimer = setTimeout(() => this._fwRefresh(), 500);
+    }
+    async _fwFetchJson(url, memo) {
+      if (!this._fwDocs) this._fwDocs = /* @__PURE__ */ new Map();
+      const hit = this._fwDocs.get(url);
+      if (hit && Date.now() - hit.at < 6 * 3600 * 1e3) return hit.doc;
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        const doc = res.ok ? await res.json() : null;
+        this._fwDocs.set(url, { doc, at: Date.now() });
+        return doc;
+      } catch (e) {
+        return hit ? hit.doc : null;
+      }
+    }
+    async _fwRefresh() {
+      if (this._fwBusy) {
+        this._fwAgain = true;
+        return;
+      }
+      this._fwBusy = true;
+      try {
+        const pending = [];
+        for (const d of this._devices) {
+          if (this._isRemovedDevice(d.ieee) || d.device_type === "Coordinator") continue;
+          const reg = this._haDeviceRegistryEntry(d.ieee);
+          const info = reg ? updateInfo(this._hass, reg.id) : null;
+          if (info) pending.push({ d, info });
+        }
+        const fw = /* @__PURE__ */ new Map();
+        if (pending.some((p) => p.info.available)) {
+          let index = this._capExpIndex;
+          if (!index) {
+            try {
+              index = await fetchCapabilityIndex();
+              this._capExpIndex = index;
+            } catch (e) {
+              index = null;
+            }
+          }
+          const repo = `https://raw.githubusercontent.com/${CAPABILITY_DB_REPO}/main/data`;
+          const knownIssues = await this._fwFetchJson(`${repo}/known-issues.json`);
+          const z2mFeatures = await this._fwFetchJson(`${repo}/z2m-features.json`);
+          if (!this._z2mModels) fetchZ2mModels().then((m) => this._z2mModels = m).catch(() => {
+          });
+          let refreshed = false;
+          const assess = async (d, info) => {
+            const m = index ? matchLocalDevices([d], index)[0] : null;
+            const key = m ? `${m.manufacturerSlug}/${m.modelSlug}` : null;
+            const doc = m ? await this._fwFetchJson(deviceDocUrl(m.manufacturerSlug, m.modelSlug)) : null;
+            const a = assessUpdate({
+              info,
+              entries: m ? m.entries : [],
+              pairs: versionPairs(doc),
+              knownIssues,
+              key,
+              nameFor: (c) => {
+                const n = clusterName(c);
+                return /^Cluster 0x/.test(n) ? null : n;
+              }
+            });
+            const fromName = a.names && a.names.from || this._fwScanBuildName(d);
+            const z2m = key ? z2mChanges(z2mFeatures, key, fromName, a.names && a.names.to || null) : null;
+            let tag = updateTag(a);
+            if (z2m && z2m.added.length && a.status !== "findings" && a.status !== "same")
+              tag = { text: `${z2m.added.length} new feature${z2m.added.length === 1 ? "" : "s"} (Zigbee2MQTT)`, level: "good" };
+            return { ...a, key, z2m, tag };
+          };
+          for (const { d, info } of pending) {
+            if (!info.available) {
+              fw.set(normIeee(d.ieee), { info, upToDate: true });
+              continue;
+            }
+            let a = await assess(d, info);
+            if (a.needScanOfNew && a.scanPaired && !refreshed) {
+              refreshed = true;
+              try {
+                index = await fetchCapabilityIndex({ force: true });
+                this._capExpIndex = index;
+                a = await assess(d, info);
+              } catch (e) {
+              }
+            }
+            fw.set(normIeee(d.ieee), a);
+          }
+        } else {
+          for (const { d, info } of pending) fw.set(normIeee(d.ieee), { info, upToDate: !info.available });
+        }
+        this._fw = fw;
+      } finally {
+        this._fwBusy = false;
+      }
+      this._renderFirmwareBanner();
+      if (this._view === "devices") this._renderDevicesTab();
+      if (this._drawerIeee) this._renderDrawer();
+      if (this._fwAgain) {
+        this._fwAgain = false;
+        this._fwRefresh();
+      }
+    }
+    /** The build name ("1.0.6") a finished scan of this device recorded. */
+    _fwScanBuildName(d) {
+      const prefix = `${normIeee(d.ieee)}:`;
+      for (const [k, entry] of this._commandScans.entries()) {
+        if (!k.startsWith(prefix) || entry.status !== "done" || !entry.scan) continue;
+        const ep = Number(k.slice(prefix.length));
+        const epScan = (entry.scan.endpoints || []).find((e) => Number(e.id) === ep);
+        const id = epScan && this._extractIdentity(epScan);
+        if (id && id.sw_build_id) return id.sw_build_id;
+      }
+      return null;
+    }
+    /** Devices with an update Home Assistant offers, most important first. */
+    _fwOffered() {
+      const out = [];
+      for (const [ieee, a] of this._fw || []) {
+        if (!a || !a.info || !a.info.available) continue;
+        const d = this._devices.find((x) => normIeee(x.ieee) === ieee);
+        if (!d) continue;
+        out.push({ d, a, rank: { warn: 0, good: 1, info: 2 }[a.tag && a.tag.level || "info"] });
+      }
+      return out.sort((x, y) => x.rank - y.rank || this._deviceLabel(x.d).localeCompare(this._deviceLabel(y.d)));
+    }
+    _fwVersionText(v, name = null) {
+      if (v == null) return "?";
+      if (name) return `${name} (${v})`;
+      const n = typeof v === "string" && /^0x/i.test(v) ? parseInt(v, 16) : null;
+      return n != null && !Number.isNaN(n) ? `${v} (${n})` : String(v);
+    }
+    _renderFirmwareBanner() {
+      const el = this._q("#firmware-banner");
+      if (!el) return;
+      const list2 = this._fwOffered();
+      const key = list2.map((x) => `${normIeee(x.d.ieee)}@${x.a.info.latest}`).join(",");
+      let dismissed = null;
+      try {
+        dismissed = localStorage.getItem("zbm-firmware-dismissed");
+      } catch (e) {
+      }
+      if (!list2.length || dismissed === key) {
+        el.style.display = "none";
+        el.innerHTML = "";
+        return;
+      }
+      const known = list2.filter((x) => x.a.scannedBoth);
+      const firsts = list2.filter((x) => x.a.status === "unknown-new").length;
+      const shown = list2.slice(0, 4);
+      const items = shown.map(
+        (x) => `<a href="#" class="fw-banner-dev" data-fw-ieee="${escapeHtml(x.d.ieee)}">${escapeHtml(this._deviceLabel(x.d))}</a>${x.a.tag ? ` <span class="fw-tag fw-${escapeHtml(x.a.tag.level)}">${escapeHtml(x.a.tag.text)}</span>` : ""}`
+      ).join(", ");
+      const more = list2.length > shown.length ? ` and ${list2.length - shown.length} more` : "";
+      const lead = `<strong>Firmware update${list2.length === 1 ? "" : "s"} for ${list2.length} device${list2.length === 1 ? "" : "s"}</strong>`;
+      const why = known.length ? ` The community has scanned ${known.length === list2.length ? list2.length === 1 ? "it" : "them" : `${known.length} of them`} before and after: see what changes before you install.` : firsts ? " Nobody has shared a scan of the new version yet: be the first, after you update." : "";
+      el.innerHTML = `<div class="stale-row fw-row">
+        <span>\u2B06 ${lead}: ${items}${more}.${why} <span class="muted">Offered by Home Assistant.</span></span>
+        <button class="btn btn-small btn-primary" id="btn-fw-show">Show</button>
+        <button class="btn btn-small" id="btn-fw-dismiss" title="Hide until another update appears">Dismiss</button>
+      </div>`;
+      el.style.display = "";
+      this._qa("#firmware-banner .fw-banner-dev").forEach(
+        (a) => a.addEventListener("click", (e) => {
+          e.preventDefault();
+          const d = this._devices.find((x) => x.ieee === a.dataset.fwIeee);
+          if (d) this._openDeviceDrawer(d);
+        })
+      );
+      const show = this._q("#btn-fw-show");
+      if (show)
+        show.addEventListener("click", () => {
+          if (!this._deviceColumns) this._deviceColumns = defaultColumns();
+          if (this._deviceColumns.hidden.includes("update")) this._deviceColumns = { ...this._deviceColumns, hidden: this._deviceColumns.hidden.filter((i) => i !== "update") };
+          this._devicesSort = { key: "update", dir: 1 };
+          this._switchView("devices");
+        });
+      const dis = this._q("#btn-fw-dismiss");
+      if (dis)
+        dis.addEventListener("click", () => {
+          try {
+            localStorage.setItem("zbm-firmware-dismissed", key);
+          } catch (e) {
+          }
+          el.style.display = "none";
+        });
+    }
+    _fwUpdateCell(d) {
+      const a = this._fw && this._fw.get(normIeee(d.ieee));
+      if (!a) return { html: "", sort: null };
+      if (a.info.inProgress) return { html: `<span class="muted">Updating\u2026</span>`, sort: 3 };
+      if (!a.info.available) return { html: `<span class="muted">Up to date</span>`, sort: 4, title: `Installed: ${a.info.installed || "?"}` };
+      const tag = a.tag || { text: "Update available", level: "info" };
+      const rank = { warn: 0, good: 1, info: 2 }[tag.level];
+      const title = [`Home Assistant offers ${this._fwVersionText(a.info.latest, a.names && a.names.to)} (installed: ${this._fwVersionText(a.info.installed, a.names && a.names.from)}).`, ...(a.findings || []).filter((f) => !f.technical).map((f) => `\u2022 ${f.text}`), ...a.z2m && a.z2m.added.length ? [`Zigbee2MQTT says it adds: ${a.z2m.added.map((f) => f.label).join(", ")}`] : []].join("\n");
+      return {
+        html: `<a href="#" class="src-link fw-tag fw-${escapeHtml(tag.level)}" data-ieee="${escapeHtml(d.ieee)}">${escapeHtml(tag.text)}</a>`,
+        sort: rank,
+        title
+      };
+    }
+    _fwZ2mLink(d) {
+      const code = this._z2mModels ? z2mProductCode(this._z2mModels, d.manufacturer, d.model, { ambiguous: AMBIGUOUS_TUYA_MODELS.includes(d.model) }) : null;
+      if (code) return `https://www.zigbee2mqtt.io/devices/${encodeURIComponent(code.replace(/\//g, "_"))}.html`;
+      return d.model ? `https://www.zigbee2mqtt.io/supported-devices/#s=${encodeURIComponent(d.model)}` : null;
+    }
+    /** The endpoints view: the same update, short, above the endpoint cards. */
+    _explodedFirmwareHtml(d) {
+      const a = this._fw && this._fw.get(normIeee(d.ieee));
+      if (!a || !a.info || !a.info.available) return "";
+      const to = this._fwVersionText(a.info.latest, a.names && a.names.to);
+      const from = this._fwVersionText(a.info.installed, a.names && a.names.from);
+      const known = a.findings && a.findings.length;
+      return `<div class="ep-fw drawer-fw">
+      <div class="drawer-section-title">Firmware update available: ${escapeHtml(to)}</div>
+      <p class="hint">You have ${escapeHtml(from)}. ${known ? "What the community found it changes (the endpoint cards below show what applies to each one):" : "Nobody has shared a scan of the new version yet. After you update, check all endpoints and share the result."}</p>
+      ${known ? findingsHtml(a.findings, escapeHtml) : ""}
+      ${z2mHtml(a.z2m, escapeHtml, { newerText: "firmware newer than anyone has shared: the version offered may or may not include it" })}
+    </div>`;
+    }
+    /** On one endpoint card: what the offered update changes on it. */
+    _endpointFirmwareHint(d, ep) {
+      const a = this._fw && this._fw.get(normIeee(d.ieee));
+      if (!a || !a.info || !a.info.available || !a.findings) return "";
+      const here = a.findings.filter((f) => !f.technical && (f.endpoints || [f.endpoint]).includes(Number(ep)));
+      if (!here.length) return "";
+      const to = a.names && a.names.to || a.info.latest;
+      return `<div class="ep-fw-hint"><span class="fw-tag fw-good">${escapeHtml(String(to))}</span> ${here.map((f) => escapeHtml(f.base || f.text)).join("; ")}</div>`;
+    }
+    _drawerFirmwareHtml(d) {
+      const a = this._fw && this._fw.get(normIeee(d.ieee));
+      if (!a || !a.info || !a.info.available) return "";
+      const info = a.info;
+      const haUrl = deviceHaUrl(d);
+      const z2m = this._fwZ2mLink(d);
+      const findings = a.findings || [];
+      let body = "";
+      if (a.needScanOfNew && findings.length) {
+        body = `${findingsHtml(findings, escapeHtml)}
+        <p>Nobody has shared a full scan of this version yet, so what else it changes isn't known. After you update, check and share its capabilities.</p>
+        <button class="btn btn-small" id="drawer-fw-share">Check and share capabilities\u2026</button>`;
+      } else if (a.status === "findings" || a.status === "same") {
+        body = findings.length ? `<p>What changes, from scans the community shared of both versions:</p>
+           ${findingsHtml(findings, escapeHtml)}` : `<p>The community has scanned both versions and found no difference in what it can do.</p>`;
+        if (a.fromUnknown) body += `<p class="hint">Nobody has shared a scan of the version you have, so this is what the new version can do, not what's new.</p>`;
+      } else if (a.status === "unknown-new") {
+        body = `${findings.length ? findingsHtml(findings, escapeHtml) : ""}
+        <p><strong>Be the first:</strong> nobody has shared a scan of this version yet. After you update, check and share its capabilities, so the next person knows what it changes.</p>
+        <button class="btn btn-small" id="drawer-fw-share">Check and share capabilities\u2026</button>`;
+      } else if (a.status === "unmatched") {
+        body = `<p class="hint">The community database has this model, but the versions can't be matched exactly, so it doesn't guess what changes. A scan after you update fixes that.</p>
+        <button class="btn btn-small" id="drawer-fw-share">Check and share capabilities\u2026</button>`;
+      } else {
+        body = `<p class="hint">This model isn't in the community database yet. Sharing a scan before and after you update shows everyone what the update changes.</p>
+        <button class="btn btn-small" id="drawer-fw-share">Check and share capabilities\u2026</button>`;
+      }
+      return `<div class="drawer-section drawer-fw">
+      <div class="drawer-section-title">Firmware update available</div>
+      <p>Home Assistant offers <strong>${escapeHtml(this._fwVersionText(info.latest, a.names && a.names.to))}</strong>; you have ${escapeHtml(
+        this._fwVersionText(info.installed, a.names && a.names.from)
+      )}.
+        ${info.releaseUrl ? `<a href="${escapeHtml(info.releaseUrl)}" target="_blank" rel="noopener">Release notes</a>` : ""}</p>
+      ${info.releaseSummary ? `<p class="hint">${escapeHtml(info.releaseSummary)}</p>` : ""}
+      ${body}
+      ${z2mHtml(a.z2m, escapeHtml, { newerText: "firmware newer than anyone has shared: the version offered may or may not include it" })}
+      <div class="dialog-actions">
+        ${haUrl ? `<a class="btn btn-small btn-primary" href="${escapeHtml(haUrl)}" target="_blank" rel="noopener" title="Install it from the device's page in Home Assistant">Install in Home Assistant</a>` : ""}
+        ${z2m ? `<a class="btn btn-small" href="${escapeHtml(z2m)}" target="_blank" rel="noopener" title="Zigbee2MQTT's page for this device often lists options and actions that newer firmware adds">Zigbee2MQTT's page</a>` : ""}
+      </div>
+      <p class="hint">Whether an update exists comes from Home Assistant${IS_ZHA ? "'s firmware providers" : ""}. Zigbee2MQTT's device page often mentions what newer firmware adds there, which can hint at what you'd gain.</p>
+    </div>`;
+    }
     _firmwareOf(d) {
       const reg = d && d.ieee ? this._haDeviceRegistryEntry(d.ieee) : null;
       return reg && reg.sw_version || "";
@@ -8158,7 +9113,7 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
         ["done", "4. Clean up"]
       ];
       const stepsHtml = `<ol class="flow-steps">${steps.map(([k, v]) => `<li class="${k === r.step ? "active" : ""}">${v}</li>`).join("")}</ol>`;
-      const needs = !this._replaceEnabled ? `<div class="flow-callout flow-result-warning">Replacing a device needs the ZHA Bindings Manager integration (1.9.0 or later) with
+      const needs = !this._replaceEnabled ? `<div class="flow-callout flow-result-warning">Replacing a device needs the ${PRODUCT.name} integration${IS_ZHA ? " (1.9.0 or later)" : ""} with
           "Watch for lost bindings" on: it reads the saved scans, copies the bindings and checks each one.</div>` : "";
       let html = "";
       if (r.step === "old") {
@@ -8242,7 +9197,7 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       <div class="drawer-section-title">Clean up</div>
       ${hasSources ? `<label class="flow-target"><input type="checkbox" id="replace-unbind-old" checked> Remove the bindings that still point at ${escapeHtml(old.name || this._deviceLabel(old))}</label>` : ""}
       ${!old.gone && groups.length ? `<label class="flow-target"><input type="checkbox" id="replace-leave-groups" checked> Take ${escapeHtml(this._deviceLabel(old))} out of its groups</label>` : ""}
-      ${!old.gone ? `<label class="flow-target"><input type="checkbox" id="replace-remove-old"> Remove ${escapeHtml(this._deviceLabel(old))} from ZHA <span class="muted">(leave unticked if you'll reuse it)</span></label>` : ""}
+      ${!old.gone ? `<label class="flow-target"><input type="checkbox" id="replace-remove-old"> Remove ${escapeHtml(this._deviceLabel(old))} from ${PRODUCT.system} <span class="muted">(leave unticked if you'll reuse it)</span></label>` : ""}
       <p class="hint">Until then both devices stay bound, so nothing goes dark. The old device's bindings won't be reported as lost.</p>
       ${this._replaceSettingsHtml(old)}
       <div class="dialog-actions"><button class="btn btn-primary" id="replace-cleanup">Clean up</button><button class="btn" id="replace-close">Not now</button></div>`;
@@ -8329,7 +9284,7 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
         }
         if (removeOld) {
           await this._api.removeZhaDevice(old.ieee);
-          done.push("removed the old device from ZHA");
+          done.push(`removed the old device from ${PRODUCT.system}`);
         }
         r.cleaned = done.length ? `Done: ${done.join(", ")}.` : "Nothing to clean up.";
       } catch (err) {
@@ -8661,8 +9616,7 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
         share.addEventListener("click", () => {
           this._drawerShareOpen = true;
           this._renderDrawer();
-          const box = this._q("#drawer-body .drawer-share");
-          if (box && box.scrollIntoView) box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          this._scrollDrawerTo(".drawer-share");
         });
       const start = root.querySelector("#drawer-answers-start");
       if (start)
@@ -8776,13 +9730,35 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
     </div>`;
     }
     /** Side panel: lost bindings and the watch setting for one device. */
+    /** Brings a part of the side panel into view after it opens, so a click
+     *  visibly does something. Runs after _renderDrawer's own scroll restore
+     *  (one animation frame), which would otherwise undo it. */
+    _scrollDrawerTo(sel) {
+      requestAnimationFrame(
+        () => requestAnimationFrame(() => {
+          const el = this._q(`#drawer-body ${sel}`);
+          if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        })
+      );
+    }
+    /** The device with any facts its own capability scans found that the
+     *  device list lacks (Zigbee2MQTT doesn't publish the manufacturer code;
+     *  its scans read it from the Node Descriptor). */
+    _withScannedFacts(d) {
+      if (!d || d.manufacturer_code != null) return d;
+      for (const [key, entry] of this._commandScans || []) {
+        if (!key.startsWith(`${normIeee(d.ieee)}:`) || !entry || !entry.scan) continue;
+        if (entry.scan.manufacturer_code != null) return { ...d, manufacturer_code: entry.scan.manufacturer_code };
+      }
+      return d;
+    }
     _drawerLostHtml(d, rel) {
       const hasOwn = rel.controls.length > 0 || this._rawBindings().some((b) => normIeee(b.sourceIeee) === normIeee(d.ieee));
       if (!this._watchEnabled) {
         if (this._backendInstalled || !hasOwn) return "";
         return `<div class="drawer-section"><div class="drawer-section-title">Lost bindings</div>
         <p class="hint">Devices sometimes lose their bindings (a reset, a firmware update, a power cut on some models). Install the
-        ZHA Bindings Manager integration and it checks every night and tells you, or puts them back for you.</p></div>`;
+        ${PRODUCT.name} integration and it checks every night and tells you, or puts them back for you.</p></div>`;
       }
       const w = lostFor(this._lost, d.ieee);
       if (!hasOwn && !w.expected && w.policy === "notify") return "";
@@ -8911,6 +9887,8 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       this._groups = groups;
       this._loaded = true;
       this._saveKnownDevices();
+      this._fwSig = null;
+      this._fwMaybeRefresh();
       if (initial) {
         this._setStatus("success", `Loaded ${this._devices.length} devices, ${this._groups.length} groups.`);
       } else if (vanished.length && !quiet) {
@@ -9789,11 +10767,13 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       const root = this.shadowRoot;
       if (!root.firstChild) {
         root.innerHTML = SHELL_HTML + `<style>${STYLE}</style>`;
+        if (IS_SCANNER) root.querySelector(".card").classList.add("scanner-mode");
         this._wireShell();
         if (this.tabInUrl) this._applyHashView();
       }
       this._renderStatus();
       this._renderToolbarState();
+      this._syncFilterInputs();
       if (this._view === "graph") this._renderGraph();
       if (this._view === "table") this._renderTable();
       if (this._view === "advanced") this._renderAdvanced();
@@ -9802,8 +10782,18 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       if (this._view === "groups") this._renderGroupsTab();
       if (this._view === "capexplorer") this._renderCapabilityExplorer();
       if (this._view === "mesh") this._renderMesh();
+      if (this._view === "scanner") this._renderScanner();
       this._toggleExperimentalUi();
       this._refreshDrawer();
+    }
+    /** The Map filter boxes show the filters in use. They're set once when
+     *  the card is drawn, before saved filters have loaded, so a saved "off"
+     *  used to leave a box ticked while the Map did the opposite. */
+    _syncFilterInputs() {
+      ["coordinator", "routers", "endDevices", "unbound", "groups", "hideCoordinatorBindings", "showReportingBindings"].forEach((key) => {
+        const el = this._q(`#f-${key}`);
+        if (el && el.checked !== !!this._filters[key]) el.checked = !!this._filters[key];
+      });
     }
     _q(sel) {
       return this.shadowRoot.querySelector(sel);
@@ -11737,7 +12727,7 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       this._drawerShareOpen = false;
       this._drawerRouteOpen = false;
       this._renderDrawer();
-      if (this._experimental) this._activityLoad();
+      if (this._experimental && (IS_ZHA || this._backendInstalled)) this._activityLoad();
       const el = this._q("#drawer");
       this._wireDrawerSwipe();
       if (el) {
@@ -11890,6 +12880,92 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
     }
     /** 1.5.0: whether this model is in the community capability database.
      *  Returns HTML (escaped here). Loads the index once if it isn't yet. */
+    /** Zigbee Capabilities Scanner: the whole product on one screen. Every
+     *  device, whether the community database has its model, and one button
+     *  that checks it and leads to sharing (the same endpoints view and
+     *  shared record as the managers use). */
+    _renderScanner() {
+      const el = this._q("#view-scanner");
+      if (!el) return;
+      if (!this._capExpIndex && !this._capExpLoading && !this._capExpError) this._capExpLoadIndex();
+      if (this._noSystem) {
+        el.innerHTML = `<div class="scanner-intro"><p>No Zigbee system found. This card works with Home Assistant's own
+        <strong>ZHA</strong> integration, or with <strong>Zigbee2MQTT</strong> connected through Home Assistant's MQTT
+        integration. If you use one of them, check it's running, then reload this page.</p></div>`;
+        return;
+      }
+      const zhaNoToolkit = IS_ZHA && !toolkitAvailable(this._hass, "scan_device");
+      const term = (this._scannerFilter || "").trim().toLowerCase();
+      const devices = this._devices.filter((d) => d.device_type !== "Coordinator").filter((d) => !term || [this._deviceLabel(d), d.manufacturer, d.model, this._areaName(d.area_id)].join(" ").toLowerCase().includes(term)).sort((a, b) => this._areaName(a.area_id).localeCompare(this._areaName(b.area_id)) || this._deviceLabel(a).localeCompare(this._deviceLabel(b)));
+      const index = this._capExpIndex;
+      const matches = index ? matchLocalDevices(devices, index) : [];
+      const inDb = (d) => {
+        if (!index) return null;
+        const m = matches.find((x) => x && x.device && normIeee(x.device.ieee) === normIeee(d.ieee));
+        return m ? m.entries.length : 0;
+      };
+      const missing = index ? devices.filter((d) => (d.manufacturer || d.model) && inDb(d) === 0).length : null;
+      const other = IS_ZHA ? "zigbee2mqtt" : "zha";
+      const switchLine = bothSystems(this._hass) ? ` <a href="#" class="src-link" id="scanner-switch">Use ${other === "zha" ? "ZHA" : "Zigbee2MQTT"} instead</a>` : "";
+      const rows = devices.map((d) => {
+        const n = inDb(d);
+        const status = !d.manufacturer && !d.model ? `<span class="muted">Unknown model</span>` : n == null ? `<span class="muted">${this._capExpError ? "Couldn't load the database" : "Checking\u2026"}</span>` : n === 0 ? `<span class="drawer-db-missing">Not in it yet</span>` : `In it <span class="muted">(${n} firmware observation${n === 1 ? "" : "s"})</span>`;
+        const battery = this._isBatteryDevice(d);
+        return `<tr>
+          <td><strong>${escapeHtml(this._deviceLabel(d))}</strong>${battery ? ` <span class="muted" title="Runs on battery: press a button on it just before you check, so it's awake.">\u{1F50B}</span>` : ""}</td>
+          <td>${escapeHtml([d.manufacturer, d.model].filter(Boolean).join(" ") || "Unknown")}</td>
+          <td>${escapeHtml(d.area_id ? this._areaName(d.area_id) : "")}</td>
+          <td>${status}</td>
+          <td><button class="btn btn-small ${n === 0 ? "btn-primary" : ""}" data-scanner-check="${escapeHtml(d.ieee)}" ${zhaNoToolkit ? "disabled" : ""}>Check and share\u2026</button></td>
+        </tr>`;
+      }).join("");
+      el.innerHTML = `
+      <div class="scanner-intro">
+        <p>Help the next person know what a Zigbee device really does before they buy it. Pick a device and the card asks it
+          which clusters, attributes and commands it supports. You review the result and share it with the
+          <a href="https://zigbee.solgaard.uk" target="_blank" rel="noopener">Zigbee Capabilities Database</a> as a GitHub issue.
+          It's anonymised: model, firmware and capabilities only, no names or addresses.</p>
+        <p class="hint">Reading from ${escapeHtml(PRODUCT.system)}.${switchLine}
+          ${missing ? ` <strong>${missing}</strong> of your models ${missing === 1 ? "isn't" : "aren't"} in the database yet: those are the most useful to share.` : ""}</p>
+        ${zhaNoToolkit ? `<p class="flow-callout flow-result-warning">Checking a ZHA device needs <a href="https://github.com/mdeweerd/zha-toolkit" target="_blank" rel="noopener">zha-toolkit</a>
+                (install it from HACS, then restart Home Assistant). It's what asks the device.</p>` : ""}
+      </div>
+      <input id="scanner-filter" class="search" placeholder="Find a device\u2026" value="${escapeHtml(this._scannerFilter || "")}">
+      <table class="scanner-table">
+        <thead><tr><th>Device</th><th>Model</th><th>Room</th><th>Community database</th><th></th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="5" class="muted">${this._devices.length ? "No device matches." : "Loading devices\u2026"}</td></tr>`}</tbody>
+      </table>`;
+      const filter = this._q("#scanner-filter");
+      if (filter)
+        filter.addEventListener("input", (e) => {
+          this._scannerFilter = e.target.value;
+          const pos = e.target.selectionStart;
+          this._renderScanner();
+          const again = this._q("#scanner-filter");
+          if (again) {
+            again.focus();
+            again.setSelectionRange(pos, pos);
+          }
+        });
+      this._qa("#view-scanner [data-scanner-check]").forEach(
+        (b) => b.addEventListener("click", () => {
+          const d = this._devices.find((x) => x.ieee === b.dataset.scannerCheck);
+          if (d) this._openDeviceExplodedView(d, { checkAll: true });
+        })
+      );
+      const sw = this._q("#scanner-switch");
+      if (sw)
+        sw.addEventListener("click", async (e) => {
+          e.preventDefault();
+          this._system = other;
+          useSystem(other);
+          this._api = createBackend(this._hass, other, { baseTopic: this._config && this._config.base_topic || "zigbee2mqtt" });
+          this._clusterCache.clear();
+          this._commandScans.clear();
+          await this._reloadDevices({ quiet: true });
+          this._renderScanner();
+        });
+    }
     _drawerCommunityStatus(d) {
       if (!d.manufacturer && !d.model) return `<span class="muted">Unknown model</span>`;
       if (!this._capExpIndex) {
@@ -11959,6 +13035,7 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       </div>
       ${this._drawerNameRoomHtml(d)}
       ${problems}
+      ${this._drawerFirmwareHtml(d)}
       ${this._drawerRepairedHtml(d)}
       <div class="drawer-section">
         <div class="drawer-section-title">Controls</div>
@@ -11985,7 +13062,7 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
         ${share}
         ${this._experimental && rel.controls.length ? `<button class="btn" id="drawer-route" title="Experimental: the likely path each of its bindings takes through the mesh, and the weakest link">Check route\u2026</button>${this._drawerRouteHtml(d, rel)}` : ""}
         <button class="btn" id="drawer-endpoints" title="Per-endpoint layout: clusters, bindings and supported commands">Show endpoints\u2026</button>
-        ${IS_ZHA ? `<button class="btn" id="drawer-replace" title="Swapping this device for another one: copies its bindings and groups to the new device, after checking it can do the same job">Replace this device\u2026</button>` : ""}
+        ${IS_ZHA || this._backendInstalled ? `<button class="btn" id="drawer-replace" title="Swapping this device for another one: copies its bindings and groups to the new device, after checking it can do the same job">Replace this device\u2026</button>` : ""}
         ${haUrl ? `<a class="btn" href="${escapeHtml(haUrl)}" target="_blank" rel="noopener" title="Opens this device's page in Home Assistant, in a new tab">Open in Home Assistant</a>` : ""}
       </div>`;
       const on = (sel, fn) => {
@@ -12076,9 +13153,15 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
           this._refreshDrawer();
         }
       });
+      on("#drawer-fw-share", () => {
+        this._drawerShareOpen = true;
+        this._renderDrawer();
+        this._scrollDrawerTo(".drawer-share");
+      });
       on("#drawer-share", () => {
         this._drawerShareOpen = !this._drawerShareOpen;
         this._renderDrawer();
+        if (this._drawerShareOpen) this._scrollDrawerTo(".drawer-share");
       });
       const dbShare = this._q("#drawer-db-share");
       if (dbShare)
@@ -12222,8 +13305,9 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       const el = this._q("#mesh-progress");
       const s = this._meshScanning;
       if (!el || !s) return;
+      const text = !IS_ZHA && s.done === 0 ? `${PRODUCT.system} is mapping the whole network. This takes about 2 seconds per router, so allow a few minutes on a large network\u2026` : `Reading ${escapeHtml(s.current || "")} (${s.done} of ${s.total})\u2026`;
       el.innerHTML = `<progress max="${s.total}" value="${s.done}"></progress>
-      <span>Reading ${escapeHtml(s.current || "")} (${s.done} of ${s.total})\u2026</span>`;
+      <span>${text}</span>`;
     }
     _meshAgeText() {
       const current = new Set(this._meshRouters().map((d) => normIeee(d.ieee)));
@@ -12351,6 +13435,10 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
     _renderActivity() {
       const el = this._q("#activity-section");
       if (!el) return;
+      if (!IS_ZHA && !this._backendInstalled) {
+        el.innerHTML = "";
+        return;
+      }
       if (!this._activity && !this._activityLoading && !this._activityError) {
         this._activityLoad();
         return;
@@ -13417,6 +14505,7 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
         <table class="detail-table">${summary}</table>
       </div>
       ${roleNote}
+      ${this._explodedFirmwareHtml(d)}
       <div class="ep-grid">${cards}</div>
       ${this._deviceShareSectionHtml(d)}
       <div class="dialog-actions">
@@ -13701,7 +14790,9 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
             ${expanded ? `<div class="ep-cmd-cluster-body">${bodyHtml}</div>` : ""}
           </div>`;
       }).join("");
-      const discoveryNote = scanned && relevantIds.length > 0 && confirmedClusterCount === 0 ? `<p class="hint ep-cmd-discovery-note">This scan didn't confirm any commands across ${relevantIds.length} cluster${relevantIds.length === 1 ? "" : "s"} checked. That usually means this device's firmware doesn't implement Zigbee's command-discovery request at all
+      const commandsUnavailable = scanned && entry.scan && entry.scan.commands_checked === false;
+      const discoveryNote = commandsUnavailable ? `<p class="hint ep-cmd-discovery-note">Zigbee2MQTT can't ask a device which commands it supports yet (its raw requests
+          don't wait for that answer), so commands weren't checked. The clusters and attributes below were read from the device.</p>` : scanned && relevantIds.length > 0 && confirmedClusterCount === 0 ? `<p class="hint ep-cmd-discovery-note">This scan didn't confirm any commands across ${relevantIds.length} cluster${relevantIds.length === 1 ? "" : "s"} checked. That usually means this device's firmware doesn't implement Zigbee's command-discovery request at all
             (common on some vendors' devices, Philips Hue/Signify among them) rather than a temporary communication problem
             \u2014 re-checking is unlikely to change the result.</p>` : "";
       const compareHtml = scanned ? this._capExpCompareMyDeviceHtml(d, ep, entry.scan) : "";
@@ -13799,6 +14890,7 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
       const items = [];
       let addedAttrs = 0;
       diff.forEach((row) => {
+        if (row.onlyIn === "B") items.push(`${row.name && !/^0x/i.test(row.name) ? row.name : `Cluster ${row.clusterId}`} (new)`);
         (row.addedCommands || []).forEach((name) => items.push(name));
         (row.attributeChanges || []).forEach((a) => {
           if (a.change === "added") addedAttrs++;
@@ -13989,7 +15081,7 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
         manufacturer: d.manufacturer || null,
         model: d.model || null,
         identity,
-        device: deviceFacts(d),
+        device: deviceFacts(this._withScannedFacts(d)),
         ...Object.keys(observed).length ? { observed } : {},
         endpoints,
         ...this._submissionContext(),
@@ -14134,6 +15226,7 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
         </div>
         <div class="ep-badges">${badges.join("")}</div>
         ${reportLine}
+        ${this._endpointFirmwareHint(d, ep)}
         <div class="ep-cmd-section">
           <label class="ep-picker-label">Supported commands</label>
           ${this._commandsSectionHtml(d, ep)}
@@ -14545,7 +15638,7 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
         <div class="stale-row">
           <span><strong>${dead.length} binding${dead.length === 1 ? "" : "s"}</strong> on ${sources} device${sources === 1 ? "" : "s"} point to devices that are no longer in ${PRODUCT.system}. They use binding-table slots and send commands to nobody.</span>
           <button class="btn btn-small" id="btn-stale-show">Show</button>
-          ${IS_ZHA ? `<button class="btn btn-small" id="btn-stale-move" title="Replaced it with a new device? Point these bindings at the new one instead">Move to a new device\u2026</button>` : ""}
+          ${IS_ZHA || this._backendInstalled ? `<button class="btn btn-small" id="btn-stale-move" title="Replaced it with a new device? Point these bindings at the new one instead">Move to a new device\u2026</button>` : ""}
           <button class="btn btn-small btn-danger" id="btn-stale-unbind-all">Unbind all</button>
         </div>`);
       }
@@ -15342,7 +16435,7 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
     }
     /** What the optional columns need, and whether it's there. */
     _deviceColumnsHave() {
-      return { ota: !!this._otaEnabled, watch: !!this._watchEnabled, mesh: !!this._experimental };
+      return { ota: !!this._otaEnabled, watch: !!this._watchEnabled, mesh: !!this._experimental, zha: IS_ZHA };
     }
     /** One cell: { html, sort, title, cls }. html is already escaped. */
     _deviceCell(id, d, ctx) {
@@ -15419,6 +16512,8 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
           const name = this._nameIfKnown(p.parent) || p.parent;
           return { html: `${escapeHtml(name)}${typeof p.lqi === "number" ? ` <span class="muted">(LQI ${p.lqi})</span>` : ""}`, sort: name };
         }
+        case "update":
+          return this._fwUpdateCell(d);
         case "community": {
           if (!d.manufacturer && !d.model) return plain(null);
           if (!this._capExpIndex) return { html: `<span class="muted">${this._capExpError ? "Couldn't load" : "Checking\u2026"}</span>`, sort: null };
@@ -15537,7 +16632,7 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
       const hidden = new Set(layout.hidden);
       const offered = availableColumns(layout, have);
       const notOffered = DEVICE_COLUMNS.filter((c) => c.needs && !have[c.needs]);
-      const why = { ota: "needs the integration 1.12.0 or newer", watch: "needs Watch for lost bindings on", mesh: "needs Experimental features on" };
+      const why = { ota: IS_ZHA ? "needs the integration 1.12.0 or newer" : "Zigbee2MQTT handles firmware updates itself", watch: "needs Watch for lost bindings on", mesh: "needs Experimental features on", zha: "not reported by Zigbee2MQTT" };
       const movable = offered.filter((c) => !c.fixed);
       const oldList = body.querySelector("#col-picker");
       const listTop = oldList ? oldList.scrollTop : 0;
@@ -16178,6 +17273,7 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
         this._renderCapExpBody();
         if (this._drawerIeee && this._q("#drawer-body")) this._renderDrawer();
         if (this._view === "devices") this._renderDevicesTab();
+        if (this._view === "scanner") this._renderScanner();
         if (this._explodedDeviceIeee && this._q("#dialog").classList.contains("open")) {
           const d = this._devices.find((x) => x.ieee === this._explodedDeviceIeee);
           if (d) this._renderExplodedView(d);
@@ -16258,6 +17354,8 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
           if (identity && identity.sw_build_id) return identity.sw_build_id;
         }
       }
+      const fw = this._fw && this._fw.get(normIeee(device.ieee));
+      if (fw && fw.names && fw.names.from) return fw.names.from;
       const reg = this._haDeviceRegistryEntry(device.ieee);
       return reg && reg.sw_version || null;
     }
@@ -17540,21 +18638,22 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
     connectedCallback() {
       if (this._card) return;
       this.shadowRoot.innerHTML = `<style>${STYLE2}</style>
-      <div class="header"><span class="menu"></span><div class="title">ZHA Bindings Manager</div>
-        <a class="guide" id="guide" href="${GUIDE_URL}" target="_blank" rel="noopener"
-           title="Open the guide to this tab, in a new browser tab"><ha-icon icon="mdi:book-open-variant"></ha-icon><span>Guide</span></a></div>
+      <div class="header"><span class="menu"></span><div class="title">${PRODUCT.name}</div>
+        ${// Each manager links to its own guide (GUIDE_URL).
+      PRODUCT.panelTag ? `<a class="guide" id="guide" href="${GUIDE_URL}" target="_blank" rel="noopener"
+           title="Open the guide to this tab, in a new browser tab"><ha-icon icon="mdi:book-open-variant"></ha-icon><span>Guide</span></a>` : ""}</div>
       <div class="content"></div>`;
       const guide = this.shadowRoot.querySelector("#guide");
       const aim = () => {
         guide.href = guideUrlFor(viewFromHash(window.location.hash) || "graph", GUIDE_URL);
       };
-      for (const ev of ["pointerdown", "focus", "click"]) guide.addEventListener(ev, aim);
+      if (guide) for (const ev of ["pointerdown", "focus", "click"]) guide.addEventListener(ev, aim);
       this._menu = document.createElement("ha-menu-button");
       this.shadowRoot.querySelector(".menu").appendChild(this._menu);
-      this._card = document.createElement("zha-binding-map-card");
+      this._card = document.createElement(PRODUCT.tag);
       this._card.tabInUrl = true;
       if (typeof this._card.setConfig === "function") {
-        this._card.setConfig({ type: "custom:zha-binding-map-card" });
+        this._card.setConfig({ type: `custom:${PRODUCT.tag}` });
       }
       this.shadowRoot.querySelector(".content").appendChild(this._card);
       this._apply();
@@ -17591,7 +18690,7 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
 
   // src/index.js
   console.info(
-    `%c ${PRODUCT.tag.toUpperCase()} %c v${CARD_VERSION} `,
+    `%c ${PRODUCT.tag.toUpperCase()} %c v${CARD_VERSION}${BUILD_TAG ? ` ${BUILD_TAG}` : ""} `,
     "color: white; background: #039be5; font-weight: 700; border-radius: 3px 0 0 3px;",
     "color: #039be5; background: white; font-weight: 700; border-radius: 0 3px 3px 0;"
   );
@@ -17606,8 +18705,8 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
     customElements.define(CARD_TAG, ZhaBindingMapCard);
     registerCardPicker();
   }
-  if (IS_ZHA && !customElements.get("zha-bindings-manager-panel")) {
-    customElements.define("zha-bindings-manager-panel", ZhaBindingsPanel);
+  if (PRODUCT.panelTag && !customElements.get(PRODUCT.panelTag)) {
+    customElements.define(PRODUCT.panelTag, ZhaBindingsPanel);
   }
   function registerCardPicker() {
     window.customCards = window.customCards || [];
@@ -17618,7 +18717,7 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
       // reflect the "ZHA Bindings Manager" project name.
       type: PRODUCT.tag,
       name: PRODUCT.subtitle ? `${PRODUCT.name} ${PRODUCT.subtitle}` : PRODUCT.name,
-      description: IS_ZHA ? "Visual manager for ZHA Zigbee direct bindings \u2014 graph/table overview plus drag-and-drop bind/unbind, built on top of zha-toolkit." : "Your Zigbee2MQTT network in Home Assistant: devices, live bindings, groups and health, by room and floor."
+      description: IS_SCANNER ? "Check what your Zigbee devices really support and share it with the Zigbee Capabilities Database. Works with ZHA and Zigbee2MQTT." : IS_ZHA ? "Visual manager for ZHA Zigbee direct bindings \u2014 graph/table overview plus drag-and-drop bind/unbind, built on top of zha-toolkit." : "Your Zigbee2MQTT network in Home Assistant: devices, live bindings, groups and health, by room and floor."
     });
   }
 })();
